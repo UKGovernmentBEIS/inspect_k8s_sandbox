@@ -36,7 +36,6 @@ class ContainerStatus:
     name: str
     restart_count: int
     last_terminated_reason: str | None
-    last_exit_code: int | None
 
 
 @dataclass(frozen=True)
@@ -58,8 +57,6 @@ class PodSnapshot:
     """``status.phase``: Pending, Running, Succeeded, Failed or Unknown."""
     ready: bool = False
     """``status.conditions[type=Ready]`` is True, which is what Helm's wait checks."""
-    node_name: str | None = None
-    runtime_class_name: str | None = None
 
     def status_for(self, container_name: str) -> ContainerStatus | None:
         if self.container_statuses is None:
@@ -143,8 +140,6 @@ def _parse_pod(pod: dict[str, Any]) -> PodSnapshot:
         ready=any(
             c.get("type") == "Ready" and c.get("status") == "True" for c in conditions
         ),
-        node_name=spec.get("nodeName"),
-        runtime_class_name=spec.get("runtimeClassName"),
     )
 
 
@@ -154,5 +149,4 @@ def _parse_container_status(cs: dict[str, Any]) -> ContainerStatus:
         name=cs["name"],
         restart_count=cs.get("restartCount", 0),
         last_terminated_reason=terminated.get("reason"),
-        last_exit_code=terminated.get("exitCode"),
     )

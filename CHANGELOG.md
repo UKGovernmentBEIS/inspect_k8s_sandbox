@@ -20,8 +20,6 @@
 - Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` when
   the cluster could not run the command, as when containerd times out starting an exec
   (`failed to load task: context deadline exceeded`). The operation is retried instead.
-- `ContainerRestartedError` reports the container's last exit code, the pod's node and
-  its runtime class (`exit_code`, `node`, `runtime_class`), where Kubernetes gives them.
 
 ## 2026-10-09 0.14.0
 
