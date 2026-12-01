@@ -17,6 +17,9 @@
 - Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
   before the time limit (e.g. because it ran its own `timeout`). It now returns the
   result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` when
+  the cluster could not run the command, as when containerd times out starting an exec
+  (`failed to load task: context deadline exceeded`). The operation is retried instead.
 
 ## 2026-10-09 0.14.0
 
