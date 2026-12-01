@@ -179,8 +179,8 @@ def check_for_pod_restart(pod: PodInfo) -> None:
             restart_count=status.restart_count,
             last_reason=status.last_terminated_reason or "unknown",
             last_exit_code=status.last_exit_code,
-            node=snapshot.node_name,
-            runtime_class=snapshot.runtime_class_name,
+            node_name=snapshot.node_name,
+            runtime_class_name=snapshot.runtime_class_name,
         )
 
 
