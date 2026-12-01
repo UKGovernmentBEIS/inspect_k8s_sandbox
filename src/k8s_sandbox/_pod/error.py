@@ -79,9 +79,6 @@ class ContainerRestartedError(K8sError):
     The sandbox provider refreshes its cached restart count when this is
     raised, so subsequent operations will not re-raise
     ``ContainerRestartedError`` unless a further restart occurs.
-
-    ``exit_code``, ``node`` and ``runtime_class`` are ``None`` where Kubernetes
-    reported none.
     """
 
     def __init__(  # noqa: D107

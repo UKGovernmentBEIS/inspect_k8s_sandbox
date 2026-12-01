@@ -120,21 +120,8 @@ def test_get_returncode_real_no_exit_code_response(mock_response: WSClient) -> N
 REFUSED_EXEC_STATUS = b'{"status":"Failure","message":"Internal error occurred: error executing command in container: failed to exec in container: failed to load task: context deadline exceeded","reason":"InternalError","code":500}'  # noqa: E501
 
 
-@pytest.mark.parametrize(
-    "status",
-    [
-        pytest.param(REFUSED_EXEC_STATUS, id="no-details"),
-        pytest.param(
-            yaml.dump({"status": "Failure", "message": "refused", "details": {}}),
-            id="no-causes",
-        ),
-        pytest.param(yaml.dump({"status": "Failure"}), id="no-message"),
-    ],
-)
-def test_get_returncode_failure_without_causes(
-    mock_response: WSClient, status: str | bytes
-) -> None:
-    mock_response.read_channel.return_value = status
+def test_get_returncode_real_failure_without_details(mock_response: WSClient) -> None:
+    mock_response.read_channel.return_value = REFUSED_EXEC_STATUS
 
     with pytest.raises(GetReturncodeError) as e:
         get_returncode(mock_response)

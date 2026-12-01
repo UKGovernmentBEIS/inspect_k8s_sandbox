@@ -33,9 +33,8 @@ def get_returncode(ws_client: WSClient) -> int:
     for cause in (loaded.get("details") or {}).get("causes") or []:
         if cause.get("reason") == "ExitCode":
             return int(cause["message"])
-    message = loaded.get("message") or ""
-    if "error finding executable" in message:
-        raise ExecutableNotFoundError(message)
+    if "error finding executable" in loaded["message"]:
+        raise ExecutableNotFoundError(loaded["message"])
     raise GetReturncodeError(
         "Failed to get returncode from k8s error channel because `status`!='Success' "
         "and there was no entry in `details.causes` with `reason`=='ExitCode'. "

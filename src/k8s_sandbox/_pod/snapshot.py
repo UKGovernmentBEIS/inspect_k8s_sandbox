@@ -36,7 +36,7 @@ class ContainerStatus:
     name: str
     restart_count: int
     last_terminated_reason: str | None
-    last_exit_code: int | None = None
+    last_exit_code: int | None
 
 
 @dataclass(frozen=True)
