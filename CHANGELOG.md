@@ -25,6 +25,9 @@
   exceeded`). That timeout is retried instead.
 - Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
   being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
+- `ContainerRestartedError` reports the exit code of the termination the restart
+  followed, in its message and as `last_exit_code`, and the pod's node and runtime class
+  as `node` and `runtime_class`, where Kubernetes gives them.
 
 ## 2026-10-09 0.14.0
 

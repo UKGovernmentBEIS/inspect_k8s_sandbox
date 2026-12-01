@@ -79,6 +79,10 @@ class ContainerRestartedError(K8sError):
     The sandbox provider refreshes its cached restart count when this is
     raised, so subsequent operations will not re-raise
     ``ContainerRestartedError`` unless a further restart occurs.
+
+    ``last_reason`` and ``last_exit_code`` describe the termination the latest
+    restart followed (``lastState.terminated``). ``node`` and ``runtime_class``
+    are attributes only: the message can reach the agent under evaluation.
     """
 
     def __init__(  # noqa: D107
@@ -88,15 +92,22 @@ class ContainerRestartedError(K8sError):
         container_name: str,
         restart_count: int,
         last_reason: str,
+        last_exit_code: int | None = None,
+        node: str | None = None,
+        runtime_class: str | None = None,
         **kwargs: Any,
     ):
         self.pod_name = pod_name
         self.container_name = container_name
         self.restart_count = restart_count
         self.last_reason = last_reason
+        self.last_exit_code = last_exit_code
+        self.node = node
+        self.runtime_class = runtime_class
+        exit_code = "" if last_exit_code is None else f", exit code {last_exit_code}"
         super().__init__(
             f"Container '{container_name}' in pod '{pod_name}' has restarted "
-            f"{restart_count} time(s) (last reason: {last_reason}); "
+            f"{restart_count} time(s) (last reason: {last_reason}{exit_code}); "
             "in-memory pod state is no longer guaranteed",
             pod=pod_name,
             container=container_name,

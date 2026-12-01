@@ -22,12 +22,15 @@ def _k8s_pod(uid: str, container_name: str, restart_count: int) -> MagicMock:
     return _raw_pod_response(
         {
             "metadata": {"uid": uid, "name": "agent-env-abc-default-0"},
+            "spec": {"nodeName": "node-1", "runtimeClassName": "gvisor"},
             "status": {
                 "containerStatuses": [
                     {
                         "name": container_name,
                         "restartCount": restart_count,
-                        "lastState": {"terminated": {"reason": "OOMKilled"}},
+                        "lastState": {
+                            "terminated": {"reason": "OOMKilled", "exitCode": 137}
+                        },
                     }
                 ]
             },
@@ -92,6 +95,14 @@ def test_container_restarted_raises_typed():
     assert err.restart_count == 3
     assert err.container_name == "default"
     assert err.last_reason == "OOMKilled"
+    assert (err.last_exit_code, err.node, err.runtime_class) == (
+        137,
+        "node-1",
+        "gvisor",
+    )
+    assert "(last reason: OOMKilled, exit code 137)" in str(err)
+    # The message can reach the agent under evaluation, so it names neither.
+    assert "node-1" not in str(err) and "gvisor" not in str(err)
 
 
 def _make_pod(restarted_container_behavior: str = "raise") -> Pod:
