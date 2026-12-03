@@ -25,6 +25,8 @@
   exceeded`). That timeout is retried instead.
 - Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
   being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
+- A warning is logged at sample cleanup when processes in a sandbox were killed for
+  exceeding its memory limit, including ones that didn't stop the container.
 
 ## 2026-10-09 0.14.0
 
