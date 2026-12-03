@@ -21,6 +21,8 @@
   containerd 2.3 and later when the cluster could not run the command, as when
   containerd times out starting an exec (`failed to load task: context deadline
   exceeded`). That timeout is retried instead.
+- Fix a compose string `command:` or `entrypoint:` splitting a quoted argument, e.g.
+  `sh -c "echo a b"`, into separate words.
 
 ## 2026-10-09 0.14.0
 
