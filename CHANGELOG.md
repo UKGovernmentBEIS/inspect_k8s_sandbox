@@ -25,6 +25,8 @@
   exceeded`). That timeout is retried instead.
 - Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
   being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
+- Avoid repeated user-switch warnings on rootless containers; the failed command
+  result is unchanged and diagnostic details remain available at debug log level.
 
 ## 2026-10-09 0.14.0
 

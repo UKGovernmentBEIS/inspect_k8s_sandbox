@@ -314,22 +314,27 @@ async def test_exec_user_when_specified_user_does_not_exist(
 
 
 async def test_exec_user_when_not_running_as_root(
-    sandbox_non_root: K8sSandboxEnvironment, log_warning: LogCaptureFixture
+    sandbox_non_root: K8sSandboxEnvironment, caplog: LogCaptureFixture
 ) -> None:
-    # A container that cannot perform the switch is a property of the environment
-    # rather than a bad argument, so this warns and returns a failed ExecResult. That
-    # lets a caller which probes with a user fall back to the container's own user, as
-    # inspect-ai does when injecting its sandbox tools.
-    result = await sandbox_non_root.exec(["whoami"], user="nobody")
+    # Expected probes return a failed ExecResult and log at DEBUG, allowing
+    # callers to retry as the container's own user without warning-log noise.
+    with caplog.at_level(logging.DEBUG, logger="k8s_sandbox._pod.execute"):
+        result = await sandbox_non_root.exec(["whoami"], user="nobody")
 
     assert not result.success
     assert "may not be used by non-root users" in result.stderr
-    assert any(
-        "the container is not running as root" in record.message
+    records = [
+        record
+        for record in caplog.records
+        if "the container is not running as root" in record.message
         and "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user"
         in record.message
-        for record in log_warning.records
-    )
+    ]
+    assert records
+    assert all(record.levelno == logging.DEBUG for record in records)
+
+    fallback = await sandbox_non_root.exec(["whoami"])
+    assert fallback.success
 
 
 async def test_exec_user_when_runuser_not_installed(
