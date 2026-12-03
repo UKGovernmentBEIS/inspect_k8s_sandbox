@@ -17,6 +17,10 @@
 - Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
   before the time limit (e.g. because it ran its own `timeout`). It now returns the
   result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` on
+  containerd 2.3 and later when the cluster could not run the command, as when
+  containerd times out starting an exec (`failed to load task: context deadline
+  exceeded`). That timeout is retried instead.
 - Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
   being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
 
