@@ -3,8 +3,7 @@
 These exercise the full path: `K8sSandboxEnvironment.exec` → tenacity retry →
 `Pod.exec` → `check_for_pod_restart` → identity refresh. The unit tests in
 `test/k8s_sandbox/pod/test_check_for_pod_restart.py` cover those layers in
-isolation; this module guards against the integration-level regression the
-PR description calls out (callers looping on a stale UID).
+isolation; this module guards against callers looping on a stale UID.
 
 Each test starts a sandbox, deletes the underlying pod from inside the solver
 so the StatefulSet recreates it with a new UID, and then exercises
@@ -14,6 +13,7 @@ so the StatefulSet recreates it with a new UID, and then exercises
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 import pytest
@@ -25,6 +25,7 @@ from kubernetes import client  # type: ignore
 from kubernetes import config as kube_config  # type: ignore
 
 from k8s_sandbox import (
+    K8sError,
     K8sSandboxEnvironmentConfig,
     PodReplacedError,
 )
@@ -48,10 +49,11 @@ def _replace_pod_sync(
                 raise
             time.sleep(1.0)
             continue
+        assert pod.metadata is not None and pod.metadata.uid is not None
         if pod.metadata.uid == old_uid:
             time.sleep(1.0)
             continue
-        statuses = pod.status.container_statuses if pod.status else None
+        statuses = (pod.status.container_statuses if pod.status else None) or []
         ready = bool(statuses) and all(cs.ready for cs in statuses)
         if pod.status and pod.status.phase == "Running" and ready:
             return pod.metadata.uid
@@ -59,6 +61,16 @@ def _replace_pod_sync(
     raise TimeoutError(
         f"Pod {namespace}/{name} did not reach Ready with a new UID in time"
     )
+
+
+class _ReplacedWarnings(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.count = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "has been replaced" in record.getMessage():
+            self.count += 1
 
 
 @solver
@@ -84,16 +96,20 @@ def _replacement_probe() -> Solver:
         first_exc_type: str | None = None
         first_cause_is_pod_replaced: bool = False
         first_stdout: str | None = None
+        warnings = _ReplacedWarnings()
+        pod_logger = logging.getLogger("k8s_sandbox._pod.pod")
+        pod_logger.addHandler(warnings)
         try:
-            r1 = await sb.exec(["echo", "after-1"])
-            first_stdout = r1.stdout
-        except BaseException as e:
-            first_exc_type = type(e).__name__
-            first_cause_is_pod_replaced = isinstance(
-                getattr(e, "__cause__", None), PodReplacedError
-            )
+            try:
+                r1 = await sb.exec(["echo", "after-1"])
+                first_stdout = r1.stdout
+            except K8sError as e:
+                first_exc_type = type(e).__name__
+                first_cause_is_pod_replaced = isinstance(e.__cause__, PodReplacedError)
 
-        r2 = await sb.exec(["echo", "after-2"])
+            r2 = await sb.exec(["echo", "after-2"])
+        finally:
+            pod_logger.removeHandler(warnings)
 
         state.metadata["probe"] = {
             "original_uid": original_uid,
@@ -103,6 +119,7 @@ def _replacement_probe() -> Solver:
             "first_stdout": first_stdout,
             "second_success": r2.success,
             "second_stdout": r2.stdout,
+            "replaced_warnings": warnings.count,
         }
         return state
 
@@ -125,9 +142,8 @@ def _run_probe(behavior: str) -> dict:
     return log.samples[0].metadata["probe"]
 
 
-def test_warn_mode_silently_recovers_from_pod_replacement() -> None:
-    """Default `warn` mode: pod replacement is invisible to the caller; both
-    post-replacement execs succeed against the new pod."""
+def test_warn_mode_warns_once_and_recovers_from_pod_replacement() -> None:
+    """Both execs after the replacement succeed, and it is warned about once."""
     probe = _run_probe("warn")
     assert probe["original_uid"] != probe["new_uid"]
     assert probe["first_exc_type"] is None, (
@@ -137,12 +153,12 @@ def test_warn_mode_silently_recovers_from_pod_replacement() -> None:
     assert probe["first_stdout"].strip() == "after-1"
     assert probe["second_success"]
     assert probe["second_stdout"].strip() == "after-2"
+    # A second warning means the second exec still compared against the old UID.
+    assert probe["replaced_warnings"] == 1
 
 
 def test_raise_mode_raises_then_recovers_after_pod_replacement() -> None:
-    """`raise` mode: first post-replacement exec raises a K8sError wrapping
-    PodReplacedError; the second exec succeeds because the cached identity was
-    refreshed during the first raise."""
+    """The first exec after the replacement raises; the second succeeds."""
     probe = _run_probe("raise")
     assert probe["original_uid"] != probe["new_uid"]
     assert probe["first_exc_type"] is not None, (
