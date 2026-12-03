@@ -17,6 +17,10 @@
 - Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
   before the time limit (e.g. because it ran its own `timeout`). It now returns the
   result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` on
+  containerd 2.3 and later when the cluster could not run the command, as when
+  containerd times out starting an exec (`failed to load task: context deadline
+  exceeded`). That timeout is retried instead.
 - Fix sample initialisation failing with an `AttributeError` when a chart references
   a non-string sample metadata value, e.g. an integer sample id via
   `sampleMetadataSampleId`.
