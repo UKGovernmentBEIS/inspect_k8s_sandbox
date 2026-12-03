@@ -21,6 +21,10 @@
   containerd 2.3 and later when the cluster could not run the command, as when
   containerd times out starting an exec (`failed to load task: context deadline
   exceeded`). That timeout is retried instead.
+- When a Helm release fails or never becomes ready, the error now shows each failed
+  container's termination message (its log tail under
+  `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no
+  longer lists init containers that completed.
 
 ## 2026-10-09 0.14.0
 
