@@ -1,3 +1,5 @@
+import shlex
+import time
 from contextlib import contextmanager
 from typing import Generator
 from unittest.mock import MagicMock, patch
@@ -8,7 +10,7 @@ from kubernetes.stream.ws_client import WSClient  # type: ignore
 
 import k8s_sandbox._pod.op as op_module
 from k8s_sandbox._pod.error import PodError
-from k8s_sandbox._pod.execute import ExecuteOperation
+from k8s_sandbox._pod.execute import ExecuteOperation, _shell_command
 
 
 def _make_ws_client(
@@ -104,7 +106,7 @@ class TestBrokenPipeAfterSentinel:
     """
 
     def test_broken_pipe_after_sentinel_with_timeout_raises_timeout_error(self) -> None:
-        """Sentinel rc=124 with timeout: raise TimeoutError."""
+        """Sentinel rc=124 after the time limit: raise TimeoutError."""
         ws = _make_ws_client(
             stdout_frames=[b"output<completed-sentinel-value-124>"],
             error_after_close=BrokenPipeError("socket closed"),
@@ -112,7 +114,9 @@ class TestBrokenPipeAfterSentinel:
 
         executor = ExecuteOperation(MagicMock())
         with pytest.raises(TimeoutError):
-            executor._handle_shell_output(ws, user=None, timeout=30)
+            executor._handle_shell_output(
+                ws, user=None, timeout=30, started=time.monotonic() - 30
+            )
 
     def test_broken_pipe_after_sentinel_without_timeout_returns_result(self) -> None:
         """Sentinel rc=0, no timeout: return ExecResult."""
@@ -122,7 +126,7 @@ class TestBrokenPipeAfterSentinel:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user=None, timeout=None)
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
         assert result.returncode == 0
         assert result.stdout == "hello"
         assert result.stderr == ""
@@ -135,10 +139,54 @@ class TestBrokenPipeAfterSentinel:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user=None, timeout=None)
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
         assert result.returncode == 0
         assert result.stdout == "hello"
         assert result.stderr == ""
+
+
+class TestExit124:
+    """A 124 is a timeout only once the time limit has passed on the client's clock."""
+
+    @pytest.fixture
+    def now(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+        clock = [0.0]
+        monkeypatch.setattr("k8s_sandbox._pod.execute.time.monotonic", lambda: clock[0])
+        return clock
+
+    @pytest.mark.parametrize("elapsed", [30.0, 45.0])
+    def test_124_at_or_after_the_limit_raises_timeout_error(
+        self, now: list[float], elapsed: float
+    ) -> None:
+        ws = _make_ws_client(stdout_frames=[b"<completed-sentinel-value-124>"])
+        now[0] = 100.0 + elapsed
+
+        executor = ExecuteOperation(MagicMock())
+        with pytest.raises(TimeoutError, match="Command timed out after 30s"):
+            executor._handle_shell_output(ws, user=None, timeout=30, started=100.0)
+
+    @pytest.mark.parametrize("elapsed", [0.0, 29.99])
+    def test_124_before_the_limit_is_returned(
+        self, now: list[float], elapsed: float
+    ) -> None:
+        ws = _make_ws_client(stdout_frames=[b"out<completed-sentinel-value-124>"])
+        now[0] = 100.0 + elapsed
+
+        executor = ExecuteOperation(MagicMock())
+        result = executor._handle_shell_output(ws, user=None, timeout=30, started=100.0)
+
+        assert result.returncode == 124
+        assert not result.success
+        assert result.stdout == "out"
+
+    def test_124_without_a_timeout_is_returned(self, now: list[float]) -> None:
+        ws = _make_ws_client(stdout_frames=[b"<completed-sentinel-value-124>"])
+        now[0] = 1000.0
+
+        executor = ExecuteOperation(MagicMock())
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
+
+        assert result.returncode == 124
 
 
 class TestBrokenPipeWithoutSentinel:
@@ -159,7 +207,7 @@ class TestBrokenPipeWithoutSentinel:
 
         executor = ExecuteOperation(MagicMock())
         with pytest.raises(PodError, match="WebSocket connection lost"):
-            executor._handle_shell_output(ws, user=None, timeout=None)
+            executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
 
 
 class TestNonUtf8Output:
@@ -171,7 +219,7 @@ class TestNonUtf8Output:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user=None, timeout=None)
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
 
         assert result.returncode == 0
         assert result.stdout == "before \ufffd after"
@@ -183,7 +231,7 @@ class TestNonUtf8Output:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user=None, timeout=None)
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
 
         assert result.returncode == 0
         assert result.stderr == "warn \ufffd done\n"
@@ -194,7 +242,7 @@ class TestNonUtf8Output:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user=None, timeout=None)
+        result = executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
 
         assert result.returncode == 0
         assert result.stdout == "raw \ufffd bytesmore"
@@ -208,7 +256,9 @@ class TestRunuserErrors:
         )
 
         executor = ExecuteOperation(MagicMock())
-        result = executor._handle_shell_output(ws, user="nobody", timeout=None)
+        result = executor._handle_shell_output(
+            ws, user="nobody", timeout=None, started=0.0
+        )
 
         assert result.returncode == 1
         assert result.stderr == "runuser: user foo does not exist\n"
@@ -241,7 +291,7 @@ class TestRunuserErrors:
         with patch("k8s_sandbox._pod.execute.get_returncode", return_value=1):
             executor = ExecuteOperation(MagicMock())
             with pytest.raises(RuntimeError, match="does not appear to exist"):
-                executor._handle_shell_output(ws, user="foo", timeout=None)
+                executor._handle_shell_output(ws, user="foo", timeout=None, started=0.0)
 
     def test_non_runuser_error_without_sentinel_returns_result(self) -> None:
         ws = MagicMock(spec=WSClient)
@@ -249,7 +299,9 @@ class TestRunuserErrors:
 
         executor = ExecuteOperation(MagicMock())
         with patch("k8s_sandbox._pod.execute.get_returncode", return_value=1):
-            result = executor._handle_shell_output(ws, user="foo", timeout=None)
+            result = executor._handle_shell_output(
+                ws, user="foo", timeout=None, started=0.0
+            )
 
         assert result.returncode == 1
 
@@ -263,7 +315,7 @@ class TestConnectionResetWithoutSentinel:
 
         executor = ExecuteOperation(MagicMock())
         with pytest.raises(PodError, match="WebSocket connection lost"):
-            executor._handle_shell_output(ws, user=None, timeout=None)
+            executor._handle_shell_output(ws, user=None, timeout=None, started=0.0)
 
 
 class TestExecChunksStdin:
@@ -298,3 +350,96 @@ class TestExecChunksStdin:
         assert ws.write_stdin.call_count > 1
         assert all(len(c.args[0]) <= 16 for c in ws.write_stdin.call_args_list)
         assert result is sentinel
+
+
+class TestShellCommand:
+    """`runuser` is only reached for when the container is not already that user."""
+
+    def test_no_user_opens_a_plain_shell(self) -> None:
+        assert _shell_command(None) == ["/bin/sh"]
+
+    def test_user_falls_back_to_runuser(self) -> None:
+        command = _shell_command("agent")
+
+        assert command[:2] == ["/bin/sh", "-c"]
+        assert "exec runuser -u agent -- /bin/sh" in command[2]
+
+    def test_user_skips_runuser_when_already_that_user(self) -> None:
+        """A no-op switch still needs CAP_SETGID, so avoid runuser when we can."""
+        script = _shell_command("agent")[2]
+
+        assert '[ "$(id -un 2>/dev/null)" = agent ]' in script
+        assert "then exec /bin/sh; fi" in script
+
+    def test_a_name_is_compared_against_the_name_and_a_uid_against_the_uid(
+        self,
+    ) -> None:
+        """Cross-comparing would match an account *named* "0" against uid 0."""
+        by_name = _shell_command("agent")[2]
+        by_uid = _shell_command("1000")[2]
+
+        assert "id -un" in by_name and "id -u " not in by_name
+        assert '[ "$(id -u 2>/dev/null)" = 1000 ]' in by_uid
+        assert "id -un" not in by_uid
+
+    def test_an_empty_user_is_left_to_runuser(self) -> None:
+        """It matches nothing, and an empty `id` output must not look equal."""
+        assert _shell_command("") == ["runuser", "-u", "", "--", "/bin/sh"]
+
+    @pytest.mark.parametrize("user", ["a b", "a;rm -rf /", "$(whoami)", "'"])
+    def test_user_is_quoted(self, user: str) -> None:
+        """The user reaches two more shell words than it used to; quote all three."""
+        script = _shell_command(user)[2]
+
+        assert script.count(shlex.quote(user)) == 2
+        assert user not in script.replace(shlex.quote(user), "")
+
+
+class TestRunuserErrorMessages:
+    @pytest.mark.parametrize(
+        ("stderr", "expected"),
+        [
+            ("runuser: user agent does not exist", "does not appear to exist"),
+        ],
+    )
+    def test_an_unknown_user_still_raises(self, stderr: str, expected: str) -> None:
+        """The one case no fallback can rescue: the name simply isn't there."""
+        executor = ExecuteOperation(MagicMock())
+
+        with pytest.raises(RuntimeError, match=expected):
+            executor._check_for_runuser_error(stderr, "agent")
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "runuser: may not be used by non-root users",
+            "runuser: cannot set groups: Operation not permitted",
+            "/bin/sh: 1: exec: runuser: not found",
+        ],
+    )
+    def test_environment_failures_warn_rather_than_raise(self, stderr: str) -> None:
+        """inspect-ai probes with user="root" and falls back when it fails.
+
+        All three describe an environment that cannot switch users, rather than a
+        caller naming something that does not exist. Raising made the fallback
+        unreachable, so a sandbox that is merely unable to switch could not run
+        any task using the injected tools.
+        """
+        executor = ExecuteOperation(MagicMock())
+
+        executor._check_for_runuser_error(stderr, "agent")  # does not raise
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "ls: /nope: No such file",
+            "newgrp: cannot set groups: Operation not permitted",
+            "su: cannot set groups: Operation not permitted",
+        ],
+    )
+    def test_unrelated_stderr_is_not_claimed_as_a_runuser_error(
+        self, stderr: str
+    ) -> None:
+        executor = ExecuteOperation(MagicMock())
+
+        executor._check_for_runuser_error(stderr, "agent")  # does not raise

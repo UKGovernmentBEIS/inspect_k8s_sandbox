@@ -2,12 +2,31 @@
 
 ## Helm install timeout { #helm-install-timeout }
 
-The built-in Helm install timeout is 10 minutes. If you're running large eval sets and
-expect to run into cluster capacity issues, you can increase the timeout by setting the
-`INSPECT_HELM_TIMEOUT` environment variable to a number of seconds.
+The built-in Helm install timeout is 10 minutes. It bounds how long a sandbox may take
+to become ready once Helm has created it. If you're running large eval sets and expect
+to run into cluster capacity issues, you can increase the timeout by setting the
+`INSPECT_HELM_TIMEOUT` environment variable to a number of seconds. A sandbox waiting
+for capacity does not hold an install slot, so a long timeout does not slow down
+sandboxes whose capacity is already available.
+
+Creating the release is bounded by the Kubernetes client's own connection timeouts
+rather than by this setting.
 
 ```sh
 export INSPECT_HELM_TIMEOUT=21600   # 6 hours
+```
+
+
+## Helm uninstall timeout { #helm-uninstall-timeout }
+
+Uninstalling has its own 10 minute timeout, which you can change by setting the
+`INSPECT_HELM_UNINSTALL_TIMEOUT` environment variable to a number of seconds. It is
+deliberately separate from `INSPECT_HELM_TIMEOUT`: waiting hours for a sandbox to
+become ready is reasonable, but waiting hours to tear one down holds up the sample that
+is trying to clean up after itself.
+
+```sh
+export INSPECT_HELM_UNINSTALL_TIMEOUT=1800   # 30 minutes
 ```
 
 
@@ -21,6 +40,33 @@ via `helm list --selector`.
 ```sh
 export INSPECT_HELM_LABELS="ci-branch=my-feature,run-id=42"
 ```
+
+
+## Cluster-wide chart values { #cluster-values }
+
+Some built-in chart values describe the cluster rather than the task: whether it runs
+Cilium (`networkPolicy.enabled`), its DNS Service IP (`corednsUpstream`), the helper
+containers its pod runtime needs (`extraContainers`), and the PriorityClass its sandbox
+pods run under (`priorityClassName`). Set `INSPECT_SANDBOX_VALUES` to the
+path of a Helm values file holding them. It is passed to every install of the built-in
+chart after the task's own values, so it wins over them, and it applies to compose tasks
+too. A task that brings its own chart does not get it.
+
+```sh
+export INSPECT_SANDBOX_VALUES=/etc/inspect/cluster-values.yaml
+```
+
+```yaml
+# cluster-values.yaml for a cluster without Cilium
+networkPolicy:
+  enabled: false
+corednsUpstream: ["10.96.0.10"]
+priorityClassName: sandbox-low
+```
+
+With `networkPolicy.enabled: false`, a task that declares an allowlist, `networks`, or
+`network_mode: none` (`networkIsolated`) fails at install, because nothing would
+enforce it.
 
 
 ## Default namespace override { #default-namespace }
