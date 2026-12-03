@@ -23,6 +23,8 @@
   containerd 2.3 and later when the cluster could not run the command, as when
   containerd times out starting an exec (`failed to load task: context deadline
   exceeded`). That timeout is retried instead.
+- Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
+  being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
 
 ## 2026-10-09 0.14.0
 
