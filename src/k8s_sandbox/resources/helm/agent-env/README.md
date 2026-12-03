@@ -24,6 +24,7 @@
 | labels | object | `{}` | A dict of labels to apply to resources within the agent environment. |
 | networkPolicy.enabled | bool | `true` | Render the CiliumNetworkPolicies. Set false on a cluster without Cilium; the cluster or pod runtime must then enforce egress and isolation. While false, the allow* values, `networks` and `networkIsolated` are rejected. |
 | networks | object | `{}` | Defines network names that can be attached to services in order to specify subsets of services that can communicate with one another. Names must be lower case alphanumeric with `-` or `.`, and at most 55 characters. |
+| priorityClassName | string | `nil` | PriorityClass for every service's pod. Unset, pods get the cluster default. |
 | serviceAccountCreate | bool | `false` | Whether to create the selected ServiceAccount. Keep disabled to use an externally managed ServiceAccount across concurrent sandbox releases. |
 | serviceAccountName | string | `nil` | Service account name for sandbox pods. The account must already exist unless `serviceAccountCreate` is enabled. |
 | services | object | see [values.yaml](./values.yaml) | A collection of services to deploy within the agent environment. A service can connect to another service using DNS, e.g. `http://nginx:80`. |
@@ -35,7 +36,7 @@
 | services.default.env | list | `[]` | Environment variables that will be set in the container. |
 | services.default.image | string | `"python:3.12-bookworm"` | The container's image name. |
 | services.default.imagePullPolicy | string | `nil` | The container's image pull policy. |
-| services.default.initContainers | list | `[]` | Init containers to run before the main container starts. Useful for waiting for dependencies to become ready (e.g., database connectivity checks). Each init container supports: `name` (required), `image` (required), `command`, `args`, `imagePullPolicy`, `workingDir`, `resources`, and `securityContext`. The `$AGENT_ENV` environment variable is automatically injected. Note: init containers cannot reliably access external domains from `allowDomains` due to CoreDNS starting after init containers complete. |
+| services.default.initContainers | list | `[]` | Init containers to run before the main container starts. Useful for waiting for dependencies to become ready (e.g., database connectivity checks). Each init container supports: `name` (required), `image` (required), `command`, `args`, `imagePullPolicy`, `workingDir`, `env` (`name`/`value` pairs), `volumeMounts` (of volumes in the service's `volumes:`), `resources`, and `securityContext`. The `$AGENT_ENV` environment variable is automatically injected. Note: init containers cannot reliably access external domains from `allowDomains` due to CoreDNS starting after init containers complete. |
 | services.default.livenessProbe | object | `{}` | A probe which is used to determine when to restart a container. |
 | services.default.nodeSelector | object | `{}` | Node selector settings for the Pod. |
 | services.default.ports | list | `[]` | Deprecated. All ports of services with a DNS record are accessible (though not necessarily open) to other services within the agent environment. If one or more ports are provided, `dnsRecord` is automatically set to true. |

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Fix a compose string `command:` or `entrypoint:` splitting a quoted argument, e.g.
-  `sh -c "echo a b"`, into separate words.
+- Init containers take `env` and `volumeMounts`, so one can write a file into a volume
+  the service's container then reads.
 - Fix orphaned processes exhausting PID slots in sandboxes using the default
   entrypoint. The default entrypoint requires `sh` and `sleep`. Services explicitly
   configured to run `tail -f /dev/null` still accumulate zombies; they must use the
@@ -12,6 +12,17 @@
 - A warning is logged when Compose `init: true` is ignored on non-default services
   or on the default service with an explicit `command` or `entrypoint`.
 - Fix `read_file()` failing with a `ValidationError` on `kubernetes` 37.
+- Add a `priorityClassName` value for the sandbox pods' PriorityClass. It is a cluster
+  setting, so set it in the `INSPECT_SANDBOX_VALUES` file.
+- Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
+  before the time limit (e.g. because it ran its own `timeout`). It now returns the
+  result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` on
+  containerd 2.3 and later when the cluster could not run the command, as when
+  containerd times out starting an exec (`failed to load task: context deadline
+  exceeded`). That timeout is retried instead.
+- Fix a compose string `command:` or `entrypoint:` splitting a quoted argument, e.g.
+  `sh -c "echo a b"`, into separate words.
 
 ## 2026-10-09 0.14.0
 

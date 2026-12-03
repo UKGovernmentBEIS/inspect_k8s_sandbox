@@ -84,6 +84,8 @@ corednsSecurityContext:
   runAsUser: 65532
   seccompProfile:
     type: RuntimeDefault
+# -- PriorityClass for every service's pod. Unset, pods get the cluster default.
+priorityClassName: null
 # -- A collection of services to deploy within the agent environment. A service can
 # connect to another service using DNS, e.g. `http://nginx:80`.
 # @default -- see [values.yaml](./values.yaml)
@@ -125,7 +127,8 @@ services:
     # -- Init containers to run before the main container starts. Useful for waiting for
     # dependencies to become ready (e.g., database connectivity checks). Each init container
     # supports: `name` (required), `image` (required), `command`, `args`, `imagePullPolicy`,
-    # `workingDir`, `resources`, and `securityContext`. The `$AGENT_ENV` environment variable
+    # `workingDir`, `env` (`name`/`value` pairs), `volumeMounts` (of volumes in the service's
+    # `volumes:`), `resources`, and `securityContext`. The `$AGENT_ENV` environment variable
     # is automatically injected. Note: init containers cannot reliably access external domains
     # from `allowDomains` due to CoreDNS starting after init containers complete.
     initContainers: []

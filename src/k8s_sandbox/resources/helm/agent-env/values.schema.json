@@ -249,6 +249,8 @@
                   "args": { "type": "array", "items": { "type": "string" } },
                   "imagePullPolicy": {"type": "string"},
                   "workingDir": {"type": "string"},
+                  "env": {"type": "array"},
+                  "volumeMounts": {"type": "array"},
                   "resources": {"type": "object"},
                   "securityContext": {"type": "object"}
                 },
@@ -307,6 +309,9 @@
       "type": "boolean"
     },
     "serviceAccountName": {
+      "type": ["string", "null"]
+    },
+    "priorityClassName": {
       "type": ["string", "null"]
     }
   },
