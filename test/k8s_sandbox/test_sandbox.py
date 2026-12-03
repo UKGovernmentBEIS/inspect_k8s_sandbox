@@ -295,31 +295,49 @@ async def test_exec_user_when_specified_user_does_not_exist(
 
 
 async def test_exec_user_when_not_running_as_root(
-    sandbox_non_root: K8sSandboxEnvironment,
+    sandbox_non_root: K8sSandboxEnvironment, log_warning: LogCaptureFixture
 ) -> None:
-    with pytest.raises(K8sError) as excinfo:
-        await sandbox_non_root.exec(["whoami"], user="nobody")
+    # A container that cannot perform the switch is a property of the environment
+    # rather than a bad argument, so this warns and returns a failed ExecResult. That
+    # lets a caller which probes with a user fall back to the container's own user, as
+    # inspect-ai does when injecting its sandbox tools.
+    result = await sandbox_non_root.exec(["whoami"], user="nobody")
 
-    error_msg = str(excinfo.value.__cause__)
-    assert (
-        "When a user parameter ('nobody') is provided to exec(), the container must be "
-        "running as root" in error_msg
+    assert not result.success
+    assert "may not be used by non-root users" in result.stderr
+    assert any(
+        "the container is not running as root" in record.message
+        and "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user"
+        in record.message
+        for record in log_warning.records
     )
-    assert "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user" in error_msg
 
 
 async def test_exec_user_when_runuser_not_installed(
-    sandbox_busybox: K8sSandboxEnvironment,
+    sandbox_busybox: K8sSandboxEnvironment, log_warning: LogCaptureFixture
 ) -> None:
-    with pytest.raises(K8sError) as excinfo:
-        await sandbox_busybox.exec(["whoami"], user="foo")
+    """A container without runuser cannot switch users, but can still be used.
 
-    error_msg = str(excinfo.value.__cause__)
-    assert (
-        "When a user parameter ('foo') is provided to exec(), the runuser binary "
-        "must be installed in the container"
-    ) in error_msg
-    assert "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user" in error_msg
+    Like the non-root case, this is the environment being unable to perform the
+    switch rather than the caller naming a user that does not exist, so it warns
+    and returns the failed result instead of raising. The caller can then retry
+    without a user -- which is what inspect-ai's tool injector does.
+    """
+    result = await sandbox_busybox.exec(["whoami"], user="foo")
+
+    assert not result.success
+    assert "runuser" in result.stderr
+    assert any(
+        "runuser binary" in record.message
+        and "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user"
+        in record.message
+        for record in log_warning.records
+    )
+
+    # The recovery the warning exists to permit.
+    fallback = await sandbox_busybox.exec(["whoami"])
+
+    assert fallback.success
 
 
 async def test_exec_does_not_raise_error_if_command_happens_to_use_runuser(
@@ -342,6 +360,15 @@ async def test_exec_timeout(
 
     assert "Command timed out after 1s" in str(excinfo)
     assert not log_err.records
+
+
+async def test_exec_returns_command_exit_124_within_timeout(
+    sandbox: K8sSandboxEnvironment,
+) -> None:
+    result = await sandbox.exec(["sh", "-c", "timeout 1 sleep 10"], timeout=30)
+
+    assert result.returncode == 124
+    assert not result.success
 
 
 async def test_exec_raises_permission_error(
@@ -600,22 +627,23 @@ async def _wait_for_restart(sandbox: K8sSandboxEnvironment, timeout=30):
 
 
 async def test_exec_after_container_restart_warns(
-    sandbox: K8sSandboxEnvironment,
     log_warning: LogCaptureFixture,
 ) -> None:
-    await sandbox.exec(["kill", "1"])
-    await _wait_for_restart(sandbox)
+    async with install_sandbox_environments(__file__, "restart-values.yaml") as envs:
+        sandbox = envs["default"]
+        await sandbox.exec(["kill", "1"])
+        await _wait_for_restart(sandbox)
 
-    await sandbox.exec(["ls"])
+        await sandbox.exec(["ls"])
 
-    assert "has restarted" in log_warning.records[0].message
+        assert "has restarted" in log_warning.records[0].message
 
 
 async def test_exec_after_container_restart_raises(
     log_err: LogCaptureFixture,
 ) -> None:
     async with install_sandbox_environments(
-        __file__, "values.yaml", restarted_container_behavior="raise"
+        __file__, "restart-values.yaml", restarted_container_behavior="raise"
     ) as envs:
         sandbox = envs["default"]
         await sandbox.exec(["kill", "1"])
