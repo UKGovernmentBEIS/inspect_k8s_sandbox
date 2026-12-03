@@ -29,7 +29,8 @@ def get_returncode(ws_client: WSClient) -> int:
         )
     if loaded["status"] == "Success":
         return 0
-    for cause in loaded["details"]["causes"]:
+    # An exec the container runtime could not run can come with no `details` at all.
+    for cause in (loaded.get("details") or {}).get("causes") or []:
         if cause.get("reason") == "ExitCode":
             return int(cause["message"])
     if "error finding executable" in loaded["message"]:

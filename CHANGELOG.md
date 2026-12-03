@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- A warning is logged at sample cleanup when processes in a sandbox were killed for
-  exceeding its memory limit, including ones that didn't stop the container.
+- Commands run with `exec()` and no input now receive end-of-input instead of
+  waiting until the timeout when they read stdin.
 - Init containers take `env` and `volumeMounts`, so one can write a file into a volume
   the service's container then reads.
 - Fix orphaned processes exhausting PID slots in sandboxes using the default
@@ -16,6 +16,15 @@
 - Fix `read_file()` failing with a `ValidationError` on `kubernetes` 37.
 - Add a `priorityClassName` value for the sandbox pods' PriorityClass. It is a cluster
   setting, so set it in the `INSPECT_SANDBOX_VALUES` file.
+- Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
+  before the time limit (e.g. because it ran its own `timeout`). It now returns the
+  result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` on
+  containerd 2.3 and later when the cluster could not run the command, as when
+  containerd times out starting an exec (`failed to load task: context deadline
+  exceeded`). That timeout is retried instead.
+- A warning is logged at sample cleanup when processes in a sandbox were killed for
+  exceeding its memory limit, including ones that didn't stop the container.
 
 ## 2026-10-09 0.14.0
 
