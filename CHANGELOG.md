@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-- Avoid repeated user-switch warnings on rootless containers; the failed command
-  result is unchanged and diagnostic details remain available at debug log level.
-
+- Commands run with `exec()` and no input now receive end-of-input instead of
+  waiting until the timeout when they read stdin.
 - Init containers take `env` and `volumeMounts`, so one can write a file into a volume
   the service's container then reads.
 - Fix orphaned processes exhausting PID slots in sandboxes using the default
@@ -20,6 +19,12 @@
 - Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
   before the time limit (e.g. because it ran its own `timeout`). It now returns the
   result with `returncode` 124.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `KeyError: 'details'` on
+  containerd 2.3 and later when the cluster could not run the command, as when
+  containerd times out starting an exec (`failed to load task: context deadline
+  exceeded`). That timeout is retried instead.
+- Avoid repeated user-switch warnings on rootless containers; the failed command
+  result is unchanged and diagnostic details remain available at debug log level.
 
 ## 2026-10-09 0.14.0
 
