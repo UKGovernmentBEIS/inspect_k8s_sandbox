@@ -302,6 +302,7 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             UnicodeDecodeError,
             PermissionError,
             OutputLimitExceededError,
+            SandboxUserUnsupportedError,
         )
         if user is None:
             user = self._config.default_user

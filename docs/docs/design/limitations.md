@@ -190,8 +190,8 @@ When the switch cannot be made, what happens depends on why. A container that is
 root, one that has had `CAP_SETGID` dropped, and one without `runuser` installed are all
 properties of the environment rather than bad arguments: each logs a warning and returns
 a failed `ExecResult`, so a caller which probes with a user can fall back to the
-container's own user. Only naming a user that does not exist raises, since no fallback
-makes an absent account work.
+container's own user. Only naming a user that does not exist raises
+(`SandboxUserUnsupportedError`), since no fallback makes an absent account work.
 
 `read_file()` and `write_file()` take a `user` on the same terms, and the file is read or
 written with that user's permissions. When the switch cannot be made, for any of the

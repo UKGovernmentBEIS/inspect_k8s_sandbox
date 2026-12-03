@@ -47,6 +47,18 @@ def run_as(user: str | None, command: list[str]) -> list[str]:
     ]
 
 
+def raise_for_unknown_user(stderr: str, user: str) -> None:
+    """Raise SandboxUserUnsupportedError if `runuser` could not find `user`.
+
+    Only call this when the wrapped command failed.
+    """
+    if re.search(r"runuser: user \S+ does not exist", stderr, re.IGNORECASE):
+        raise SandboxUserUnsupportedError(
+            f"User '{user}' does not exist in the container. "
+            f"Docs: {EXEC_USER_URL}\n{stderr}"
+        )
+
+
 def raise_for_unsupported_user(stderr: str, user: str) -> None:
     """Raise SandboxUserUnsupportedError if `run_as` could not switch to `user`.
 
@@ -54,8 +66,8 @@ def raise_for_unsupported_user(stderr: str, user: str) -> None:
     the `runuser: ` prefix because `newgrp`, `sg`, `su` and `login` print the
     same message bodies.
     """
+    raise_for_unknown_user(stderr, user)
     reasons = (
-        (r"runuser: user \S+ does not exist", "does not exist in the container"),
         (
             r"runuser: may not be used by non-root users",
             "cannot be switched to: the container is not running as root",

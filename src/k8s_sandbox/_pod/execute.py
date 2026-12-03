@@ -14,7 +14,7 @@ from k8s_sandbox._pod.buffer import LimitedBuffer
 from k8s_sandbox._pod.error import PodError
 from k8s_sandbox._pod.get_returncode import get_returncode
 from k8s_sandbox._pod.op import PodOperation
-from k8s_sandbox._pod.user import EXEC_USER_URL, run_as
+from k8s_sandbox._pod.user import EXEC_USER_URL, raise_for_unknown_user, run_as
 
 COMPLETED_SENTINEL = "completed-sentinel-value"
 COMPLETED_SENTINEL_PATTERN = re.compile(rf"<{COMPLETED_SENTINEL}-(\d+)>")
@@ -195,11 +195,7 @@ class ExecuteOperation(PodOperation):
         return result
 
     def _check_for_runuser_error(self, stderr: str, user: str) -> None:
-        if re.search(r"runuser: user \S+ does not exist", stderr, re.IGNORECASE):
-            raise RuntimeError(
-                f"The user parameter '{user}' provided to exec() does "
-                f"not appear to exist in the container. Docs: {EXEC_USER_URL}\n{stderr}"
-            )
+        raise_for_unknown_user(stderr, user)
         # The three arms below describe an environment that cannot perform the
         # switch, not a caller asking for something that does not exist. Callers
         # are entitled to handle that: inspect-ai probes with `user="root"` and

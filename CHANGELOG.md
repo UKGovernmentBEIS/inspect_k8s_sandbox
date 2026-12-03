@@ -19,6 +19,8 @@
   user's permissions. They raise `SandboxUserUnsupportedError` if the user does not
   exist or the container cannot switch to it. See
   [Limitations](https://k8s-sandbox.aisi.org.uk/design/limitations/#exec-user).
+- `exec()` with a `user` that does not exist raises `SandboxUserUnsupportedError` (a
+  `RuntimeError`) instead of `K8sError`.
 - Fix `exec()` with a `timeout` raising `TimeoutError` when the command exits 124
   before the time limit (e.g. because it ran its own `timeout`). It now returns the
   result with `returncode` 124.

@@ -287,14 +287,11 @@ async def test_exec_user(sandbox: K8sSandboxEnvironment, cmd: list[str]) -> None
 async def test_exec_user_when_specified_user_does_not_exist(
     sandbox: K8sSandboxEnvironment,
 ) -> None:
-    with pytest.raises(K8sError) as excinfo:
+    with pytest.raises(SandboxUserUnsupportedError) as excinfo:
         await sandbox.exec(["whoami"], user="foo")
 
-    error_msg = str(excinfo.value.__cause__)
-    assert (
-        "The user parameter 'foo' provided to exec() does not appear to exist in the "
-        "container" in error_msg
-    )
+    error_msg = str(excinfo.value)
+    assert "User 'foo' does not exist in the container" in error_msg
     assert "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user" in error_msg
 
 
