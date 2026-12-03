@@ -536,14 +536,15 @@ class _ServiceConverter:
             devices = reservations.pop("devices", None)
             requests = self._convert_resource(reservations)
             if devices:
+                # k8s only accepts an extended resource on limits; a request must
+                # equal the limit.
                 gpu_count = self._convert_device_reservations(devices)
-                # k8s requires extended resources to be set on limits (and requests,
-                # if set, must equal limits), so populate both from the reservation.
-                requests["nvidia.com/gpu"] = gpu_count
                 result.setdefault("limits", {})["nvidia.com/gpu"] = gpu_count
+                if requests:
+                    requests["nvidia.com/gpu"] = gpu_count
             if requests:
-                # Guard so that 'devices: []' doesn't emit 'requests: {}', which would
-                # also defeat _set_requests_to_limits_if_unset.
+                # Only when cpu or memory is reserved: an absent 'requests' is what
+                # lets _set_requests_to_limits_if_unset copy the limits, GPU included.
                 result["requests"] = requests
         if src:
             raise ComposeConverterError(

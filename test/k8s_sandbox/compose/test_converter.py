@@ -723,6 +723,32 @@ services:
     }
 
 
+def test_gpu_only_reservation_leaves_requests_mirroring_limits(
+    tmp_compose: TmpComposeFixture,
+) -> None:
+    compose_path = tmp_compose("""
+services:
+  my-service:
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: 2
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+""")
+
+    result = convert_compose_to_helm_values(compose_path)
+
+    assert result["services"]["my-service"]["resources"] == {
+        "limits": {"memory": "1Gi", "cpu": 2, "nvidia.com/gpu": 1},
+        "requests": {"memory": "1Gi", "cpu": 2, "nvidia.com/gpu": 1},
+    }
+
+
 def test_ignores_empty_gpu_device_reservations(
     tmp_compose: TmpComposeFixture,
 ) -> None:
