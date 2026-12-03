@@ -116,6 +116,19 @@ def test_get_returncode_real_no_exit_code_response(mock_response: WSClient) -> N
     assert "no entry in `details.causes` with `reason`=='ExitCode'" in str(e.value)
 
 
+# What an API server sent for an exec that containerd refused before starting it.
+REFUSED_EXEC_STATUS = b'{"status":"Failure","message":"Internal error occurred: error executing command in container: failed to exec in container: failed to load task: context deadline exceeded","reason":"InternalError","code":500}'  # noqa: E501
+
+
+def test_get_returncode_real_failure_without_details(mock_response: WSClient) -> None:
+    mock_response.read_channel.return_value = REFUSED_EXEC_STATUS
+
+    with pytest.raises(GetReturncodeError) as e:
+        get_returncode(mock_response)
+
+    assert "no entry in `details.causes` with `reason`=='ExitCode'" in str(e.value)
+
+
 def test_get_returncode_when_response_is_open(mock_response: WSClient) -> None:
     mock_response.is_open.return_value = True
 
@@ -123,16 +136,19 @@ def test_get_returncode_when_response_is_open(mock_response: WSClient) -> None:
         get_returncode(mock_response)
 
 
-def test_get_returncode_raises_executable_not_found(mock_response: WSClient) -> None:
+@pytest.mark.parametrize("with_details", [True, False])
+def test_get_returncode_raises_executable_not_found(
+    mock_response: WSClient, with_details: bool
+) -> None:
     msg = 'error executing command in container: failed to exec in container: failed to start exec "bc86b29519acde856dd5802268e326143c0b41d7a833a0a8396a02e9a2f6a13d": OCI runtime exec failed: executing processes for container: executing command "runuser -u foo /bin/sh" in sandbox: error finding executable "runuser" in PATH [/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin]: no such file or directory: unknown'  # noqa: E501
-    mock_response.read_channel.return_value = yaml.dump(
-        {
-            "status": "Failure",
-            "message": msg,
-            "reason": "InternalError",
-            "details": {"causes": [{"message": msg}]},
-        }
-    )
+    status: dict[str, object] = {
+        "status": "Failure",
+        "message": msg,
+        "reason": "InternalError",
+    }
+    if with_details:
+        status["details"] = {"causes": [{"message": msg}]}
+    mock_response.read_channel.return_value = yaml.dump(status)
 
     with pytest.raises(ExecutableNotFoundError) as e:
         get_returncode(mock_response)
