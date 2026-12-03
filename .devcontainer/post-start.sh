@@ -2,9 +2,7 @@
 # which leaves the minikube container stopped (its restart policy is "no").
 set -e
 
-# One minikube profile per checkout; see post-create.sh.
-export MINIKUBE_PROFILE
-MINIKUBE_PROFILE=$(basename "$PWD" | tr -c 'A-Za-z0-9-\n' '-')
+. .devcontainer/minikube-profile.sh
 
 set +e
 minikube status >/dev/null 2>&1

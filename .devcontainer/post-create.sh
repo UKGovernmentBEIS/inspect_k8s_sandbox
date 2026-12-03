@@ -9,10 +9,7 @@ for arg in "$@"; do
 done
 
 if [ "$CLUSTER" = true ]; then
-  # One minikube profile per checkout, so several devcontainers on one host don't fight
-  # over the default "minikube" cluster. Profile names allow only [A-Za-z0-9-].
-  export MINIKUBE_PROFILE
-  MINIKUBE_PROFILE=$(basename "$PWD" | tr -c 'A-Za-z0-9-\n' '-')
+  . .devcontainer/minikube-profile.sh
   echo "Setting up Minikube profile '${MINIKUBE_PROFILE}'..."
   minikube delete
   # github actions runner has 2 cpus, 8G memory
