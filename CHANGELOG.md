@@ -21,6 +21,9 @@
   containerd 2.3 and later when the cluster could not run the command, as when
   containerd times out starting an exec (`failed to load task: context deadline
   exceeded`). That timeout is retried instead.
+- Add per-service `x-inspect_k8s_sandbox.volumes` and `volumeMounts` compose
+  extensions for Kubernetes volume types, including OCI image volumes, that Compose
+  shorthand cannot express.
 
 ## 2026-10-09 0.14.0
 
