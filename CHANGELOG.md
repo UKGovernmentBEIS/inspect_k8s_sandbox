@@ -29,6 +29,9 @@
   container, in its message and as `last_exit_code`, and the pod's node and runtime
   class as `node_name` and `runtime_class_name`, where Kubernetes gives them. In `warn`
   mode the logged warning names the node and runtime class too.
+- Fix sample initialisation failing with an `AttributeError` when a chart references
+  a non-string sample metadata value, e.g. an integer sample id via
+  `sampleMetadataSampleId`.
 
 ## 2026-10-09 0.14.0
 
