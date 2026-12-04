@@ -9,7 +9,7 @@ from typing import Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
-from inspect_ai.util import ExecResult
+from inspect_ai.util import ExecResult, SandboxUserUnsupportedError
 from kubernetes.stream.ws_client import WSClient  # type: ignore
 
 import k8s_sandbox._pod.op as op_module
@@ -294,7 +294,7 @@ class TestRunuserErrors:
 
         with patch("k8s_sandbox._pod.execute.get_returncode", return_value=1):
             executor = ExecuteOperation(MagicMock())
-            with pytest.raises(RuntimeError, match="does not appear to exist"):
+            with pytest.raises(SandboxUserUnsupportedError, match="does not exist"):
                 executor._handle_shell_output(ws, user="foo", timeout=None, started=0.0)
 
     def test_non_runuser_error_without_sentinel_returns_result(self) -> None:
@@ -400,18 +400,14 @@ class TestShellCommand:
 
 
 class TestRunuserErrorMessages:
-    @pytest.mark.parametrize(
-        ("stderr", "expected"),
-        [
-            ("runuser: user agent does not exist", "does not appear to exist"),
-        ],
-    )
-    def test_an_unknown_user_still_raises(self, stderr: str, expected: str) -> None:
-        """The one case no fallback can rescue: the name simply isn't there."""
+    def test_an_unknown_user_raises_user_unsupported(self) -> None:
+        """The one case no fallback can rescue: the name isn't there."""
         executor = ExecuteOperation(MagicMock())
 
-        with pytest.raises(RuntimeError, match=expected):
-            executor._check_for_runuser_error(stderr, "agent")
+        with pytest.raises(SandboxUserUnsupportedError, match="'agent' does not exist"):
+            executor._check_for_runuser_error(
+                "runuser: user agent does not exist", "agent"
+            )
 
     @pytest.mark.parametrize(
         "stderr",
