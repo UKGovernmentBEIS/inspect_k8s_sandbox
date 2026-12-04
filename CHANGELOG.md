@@ -128,6 +128,8 @@
   `additionalResources` no longer fails the retry with `exists and cannot be imported
   into the current release`.
 - Fix startup failing with `... is not valid SemVer string`.
+- Compose to Helm: Convert NVIDIA GPU device reservations
+  (`deploy.resources.reservations.devices`) to `nvidia.com/gpu` requests and limits.
 
 ## 2026-08-12 0.13.0
 
