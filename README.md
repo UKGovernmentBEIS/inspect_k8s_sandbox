@@ -16,6 +16,6 @@ You can find documentation at
 [https://k8s-sandbox.aisi.org.uk/](https://k8s-sandbox.aisi.org.uk/).
 
 If you’d like to contribute to the development of the plugin, please review our
-[contributing guidelines](CONTRIBUTING.md) before raising a pull request.
+[contributing guidelines](https://github.com/UKGovernmentBEIS/inspect_k8s_sandbox/blob/main/CONTRIBUTING.md) before raising a pull request.
 
 Created by the [UK AI Security Institute](https://aisi.gov.uk/).
