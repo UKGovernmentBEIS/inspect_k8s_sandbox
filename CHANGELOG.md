@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Commands run with `exec()` and no input now receive end-of-input instead of
+  waiting until the timeout when they read stdin.
 - Init containers take `env` and `volumeMounts`, so one can write a file into a volume
   the service's container then reads.
 - Fix orphaned processes exhausting PID slots in sandboxes using the default
@@ -21,6 +23,12 @@
   containerd 2.3 and later when the cluster could not run the command, as when
   containerd times out starting an exec (`failed to load task: context deadline
   exceeded`). That timeout is retried instead.
+- Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
+  being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
+- `ContainerRestartedError` reports the exit code Kubernetes last recorded for the
+  container, in its message and as `last_exit_code`, and the pod's node and runtime
+  class as `node_name` and `runtime_class_name`, where Kubernetes gives them. In `warn`
+  mode the logged warning names the node and runtime class too.
 - When a Helm release fails or never becomes ready, the error now shows each failed
   container's termination message (its log tail under
   `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no

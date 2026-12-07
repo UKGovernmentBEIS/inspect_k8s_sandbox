@@ -45,10 +45,11 @@ def test_parse_pod_extracts_key_fields():
             {
                 "name": "default",
                 "restartCount": 2,
-                "lastState": {"terminated": {"reason": "OOMKilled"}},
+                "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137}},
             }
         ],
     )
+    body["spec"] |= {"nodeName": "node-1", "runtimeClassName": "gvisor"}
 
     # Act
     snapshot = _parse_pod(body)
@@ -61,9 +62,14 @@ def test_parse_pod_extracts_key_fields():
         container_names=("default", "sidecar"),
         container_statuses=(
             ContainerStatus(
-                name="default", restart_count=2, last_terminated_reason="OOMKilled"
+                name="default",
+                restart_count=2,
+                last_terminated_reason="OOMKilled",
+                last_exit_code=137,
             ),
         ),
+        node_name="node-1",
+        runtime_class_name="gvisor",
     )
 
 
