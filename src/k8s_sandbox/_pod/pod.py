@@ -95,7 +95,12 @@ class Pod:
                 initial_restart_count=e.restart_count,
             )
             if self._info.restarted_container_behavior == "warn":
-                logger.warning(str(e))
+                logger.warning(
+                    "%s (node %s, runtime class %s)",
+                    e,
+                    e.node_name,
+                    e.runtime_class_name,
+                )
                 return e
             raise
         return None
