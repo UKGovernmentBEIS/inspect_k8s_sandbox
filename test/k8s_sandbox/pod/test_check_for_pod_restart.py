@@ -22,12 +22,15 @@ def _k8s_pod(uid: str, container_name: str, restart_count: int) -> MagicMock:
     return _raw_pod_response(
         {
             "metadata": {"uid": uid, "name": "agent-env-abc-default-0"},
+            "spec": {"nodeName": "node-1", "runtimeClassName": "gvisor"},
             "status": {
                 "containerStatuses": [
                     {
                         "name": container_name,
                         "restartCount": restart_count,
-                        "lastState": {"terminated": {"reason": "OOMKilled"}},
+                        "lastState": {
+                            "terminated": {"reason": "OOMKilled", "exitCode": 137}
+                        },
                     }
                 ]
             },
@@ -92,6 +95,37 @@ def test_container_restarted_raises_typed():
     assert err.restart_count == 3
     assert err.container_name == "default"
     assert err.last_reason == "OOMKilled"
+    assert (err.last_exit_code, err.node_name, err.runtime_class_name) == (
+        137,
+        "node-1",
+        "gvisor",
+    )
+    assert "(last reason: OOMKilled, exit code 137)" in str(err)
+    # The message can reach the agent under evaluation, so it names neither.
+    assert "node-1" not in str(err) and "gvisor" not in str(err)
+
+
+def _restarted(last_exit_code: int | None) -> ContainerRestartedError:
+    return ContainerRestartedError(
+        pod_name="pod",
+        container_name="default",
+        restart_count=1,
+        last_reason="Error",
+        last_exit_code=last_exit_code,
+    )
+
+
+@pytest.mark.parametrize("last_exit_code", [137, 0])
+def test_container_restarted_error_gives_a_known_exit_code(last_exit_code):
+    message = str(_restarted(last_exit_code))
+    assert f"(last reason: Error, exit code {last_exit_code})" in message
+    assert f'"last_exit_code": "{last_exit_code}"' in message
+
+
+def test_container_restarted_error_leaves_out_an_unknown_exit_code():
+    message = str(_restarted(None))
+    assert "(last reason: Error)" in message
+    assert "exit_code" not in message
 
 
 def _make_pod(restarted_container_behavior: str = "raise") -> Pod:
@@ -135,6 +169,17 @@ def test_warn_mode_logs_and_does_not_raise_but_still_refreshes(caplog):
             pod._check_for_pod_restart_sync()
     assert pod.info.uid == "uid-NEW"
     assert any("has been replaced" in r.message for r in caplog.records)
+
+
+def test_warn_mode_logs_the_node_and_runtime_class_of_a_restart(caplog):
+    pod = _make_pod(restarted_container_behavior="warn")
+    with patch("k8s_sandbox._pod.op.k8s_client") as mock_client:
+        mock_client.return_value.read_namespaced_pod.return_value = _k8s_pod(
+            uid="uid-OLD", container_name="default", restart_count=1
+        )
+        with caplog.at_level("WARNING"):
+            pod._check_for_pod_restart_sync()
+    assert "(node node-1, runtime class gvisor)" in caplog.text
 
 
 def test_pod_auto_refreshes_restart_count_after_container_restart():
