@@ -25,6 +25,10 @@
   exceeded`). That timeout is retried instead.
 - Fix Compose `healthcheck.test` given as a string (e.g. `test: curl -f localhost`)
   being rejected; it is now treated as `["CMD-SHELL", ...]`, as in Docker Compose.
+- `ContainerRestartedError` reports the exit code Kubernetes last recorded for the
+  container, in its message and as `last_exit_code`, and the pod's node and runtime
+  class as `node_name` and `runtime_class_name`, where Kubernetes gives them. In `warn`
+  mode the logged warning names the node and runtime class too.
 - A warning is logged at sample cleanup when processes in a sandbox were killed for
   exceeding its memory limit, including ones that didn't stop the container.
 
