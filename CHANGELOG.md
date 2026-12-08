@@ -31,6 +31,9 @@
   mode the logged warning names the node and runtime class too.
 - Avoid repeated user-switch warnings on rootless containers; the failed command
   result is unchanged and diagnostic details remain available at debug log level.
+- Fix sample initialisation failing with an `AttributeError` when a chart references
+  a non-string sample metadata value, e.g. an integer sample id via
+  `sampleMetadataSampleId`.
 
 ## 2026-10-09 0.14.0
 
