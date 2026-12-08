@@ -34,6 +34,8 @@
 - Fix sample initialisation failing with an `AttributeError` when a chart references
   a non-string sample metadata value, e.g. an integer sample id via
   `sampleMetadataSampleId`.
+- A warning is logged at sample cleanup when processes in a sandbox were killed for
+  exceeding its memory limit, including ones that didn't stop the container.
 
 ## 2026-10-09 0.14.0
 
