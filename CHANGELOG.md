@@ -34,6 +34,8 @@
 - Fix sample initialisation failing with an `AttributeError` when a chart references
   a non-string sample metadata value, e.g. an integer sample id via
   `sampleMetadataSampleId`.
+- Fix a compose string `command:` or `entrypoint:` splitting a quoted argument, e.g.
+  `sh -c "echo a b"`, into separate words.
 
 ## 2026-10-09 0.14.0
 
