@@ -34,6 +34,8 @@
 - Fix sample initialisation failing with an `AttributeError` when a chart references
   a non-string sample metadata value, e.g. an integer sample id via
   `sampleMetadataSampleId`.
+- Fix sandbox ingress isolation: connections from outside a sandbox and to
+  `networkIsolated` services are blocked unless explicitly allowed by another policy.
 
 ## 2026-10-09 0.14.0
 
