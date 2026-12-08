@@ -29,6 +29,11 @@
   container, in its message and as `last_exit_code`, and the pod's node and runtime
   class as `node_name` and `runtime_class_name`, where Kubernetes gives them. In `warn`
   mode the logged warning names the node and runtime class too.
+- Avoid repeated user-switch warnings on rootless containers; the failed command
+  result is unchanged and diagnostic details remain available at debug log level.
+- Fix sample initialisation failing with an `AttributeError` when a chart references
+  a non-string sample metadata value, e.g. an integer sample id via
+  `sampleMetadataSampleId`.
 - Add per-service `x-inspect_k8s_sandbox.volumes` and `volumeMounts` compose
   extensions for Kubernetes volume types, including OCI image volumes, that Compose
   shorthand cannot express.
