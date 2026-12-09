@@ -18,6 +18,7 @@ from pytest import LogCaptureFixture
 from k8s_sandbox._helm import (
     _LIST_PODS_READ_TIMEOUT,
     _SERVICE_LABEL,
+    DEFAULT_CHART,
     DEFAULT_TIMEOUT,
     INSPECT_HELM_LABELS,
     INSPECT_HELM_TIMEOUT,
@@ -480,6 +481,17 @@ def test_metadata_to_extra_values_skips_clashing_keys(tmp_path: Path) -> None:
     )
 
     assert result == {"sampleMetadataEvalName": "first"}
+
+
+def test_built_in_chart_gets_no_extra_values_for_unreferenced_metadata() -> None:
+    # The sandbox treats a metadata key as referenced if its Helm key appears anywhere
+    # in the chart directory, so no chart file may contain a literal sample metadata
+    # key (see the review on #294).
+    result = _metadata_to_extra_values(
+        {"difficulty": "hard", "eval_name": "foo"}, DEFAULT_CHART, None
+    )
+
+    assert result == {}
 
 
 def test_validate_no_null_values_with_valid_data() -> None:

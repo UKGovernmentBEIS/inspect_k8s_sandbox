@@ -319,5 +319,11 @@
     "global",
     "services"
   ],
+  "patternProperties": {
+    "^sampleMetadata[A-Za-z0-9]+$": {
+      "type": "string",
+      "description": "Sample metadata that the sandbox passes with --set-string. The key is this prefix followed by the metadata key in PascalCase."
+    }
+  },
   "additionalProperties": false
 }
