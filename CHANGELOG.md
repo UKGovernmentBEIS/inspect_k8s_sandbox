@@ -34,6 +34,10 @@
 - Fix sample initialisation failing with an `AttributeError` when a chart references
   a non-string sample metadata value, e.g. an integer sample id via
   `sampleMetadataSampleId`.
+- When a Helm release fails or never becomes ready, the error now shows each failed
+  container's termination message (its log tail under
+  `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no
+  longer lists init containers that completed.
 
 ## 2026-10-09 0.14.0
 
