@@ -38,6 +38,9 @@
   container's termination message (its log tail under
   `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no
   longer lists init containers that completed.
+- Add per-service `x-inspect_k8s_sandbox.volumes` and `volumeMounts` compose
+  extensions for Kubernetes volume types, including OCI image volumes, that Compose
+  shorthand cannot express.
 
 ## 2026-10-09 0.14.0
 
