@@ -257,6 +257,67 @@ async def test_raising_a_kept_restart_lets_other_tasks_run():
     await task
 
 
+@pytest.mark.parametrize(("uid", "restart_count", "error"), _RESTARTS)
+async def test_acknowledge_restart_returns_the_error_and_targets_the_new_pod(
+    uid, restart_count, error
+):
+    pod = _make_pod()
+    with patch("k8s_sandbox._pod.op.k8s_client") as mock_client:
+        mock_client.return_value.read_namespaced_pod.return_value = _k8s_pod(
+            uid, "default", restart_count
+        )
+        with pytest.raises(error):
+            await pod.check_for_pod_restart()
+        accepted = pod.acknowledge_restart()
+        assert isinstance(accepted, error)
+        assert (pod.info.uid, pod.info.initial_restart_count) == (uid, restart_count)
+        assert await pod.check_for_pod_restart() is None
+    assert pod.acknowledge_restart() is None
+
+
+def test_a_check_reading_the_pod_during_an_acknowledge_raises_a_further_restart():
+    pod = _make_pod()
+    with patch("k8s_sandbox._pod.op.k8s_client") as mock_client:
+        read = mock_client.return_value.read_namespaced_pod
+        read.return_value = _k8s_pod("uid-NEW", "default", 0)
+        with pytest.raises(PodReplacedError):
+            pod._check_for_pod_restart_sync()
+
+        # A second check that began before the restart was kept. While it reads
+        # the pod, that restart is acknowledged and the pod is replaced again.
+        def acknowledge_then_answer(*args, **kwargs):
+            pod.acknowledge_restart()
+            return _k8s_pod("uid-NEWER", "default", 0)
+
+        read.side_effect = acknowledge_then_answer
+        with pytest.raises(PodReplacedError) as further:
+            pod._check_for_pod_restart_sync()
+    assert (further.value.old_uid, further.value.new_uid) == ("uid-NEW", "uid-NEWER")
+    assert isinstance(pod.acknowledge_restart(), PodReplacedError)
+
+
+def test_a_read_answered_before_an_acknowledge_is_repeated_against_the_new_identity():
+    pod = _make_pod()
+    with patch("k8s_sandbox._pod.op.k8s_client") as mock_client:
+        read = mock_client.return_value.read_namespaced_pod
+
+        def answered_late(*args, **kwargs):
+            # While this read's answer is on its way, another operation detects a
+            # replacement, it is acknowledged, and the pod is replaced again.
+            read.side_effect = None
+            read.return_value = _k8s_pod("uid-NEW", "default", 0)
+            with pytest.raises(PodReplacedError):
+                pod._check_for_pod_restart_sync()
+            pod.acknowledge_restart()
+            read.return_value = _k8s_pod("uid-NEWER", "default", 0)
+            return _k8s_pod("uid-OLD", "default", 0)
+
+        read.side_effect = answered_late
+        with pytest.raises(PodReplacedError) as raised:
+            pod._check_for_pod_restart_sync()
+    assert (raised.value.old_uid, raised.value.new_uid) == ("uid-NEW", "uid-NEWER")
+
+
 # --- INSPECT_POD_RESTART_CHECK gating (METR-private; not upstream) -----------
 
 

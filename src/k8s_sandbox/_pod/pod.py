@@ -43,6 +43,17 @@ def _copy(
     return type(error)(**vars(error))
 
 
+def _refreshed(
+    info: PodInfo, error: PodReplacedError | ContainerRestartedError
+) -> PodInfo:
+    """Return ``info`` with the pod identity that ``error`` recorded."""
+    if isinstance(error, PodReplacedError):
+        return dataclasses.replace(
+            info, uid=error.new_uid, initial_restart_count=error.new_restart_count
+        )
+    return dataclasses.replace(info, initial_restart_count=error.restart_count)
+
+
 class Pod:
     def __init__(
         self,
@@ -70,8 +81,9 @@ class Pod:
     def info(self) -> PodInfo:
         """The current cached pod identity.
 
-        Note that ``uid`` and ``initial_restart_count`` may be replaced by
-        ``check_for_pod_restart`` if a replacement or restart is observed.
+        Note that ``uid`` and ``initial_restart_count`` are replaced once a
+        replacement or restart is observed: by ``check_for_pod_restart`` in "warn"
+        mode, by ``acknowledge_restart`` in "raise" mode.
         """
         return self._info
 
@@ -86,51 +98,69 @@ class Pod:
           ``initial_restart_count``) so subsequent operations target the new pod
           without reporting the same condition, and return the detected error.
         - ``"raise"``: raise ``PodReplacedError`` or ``ContainerRestartedError``, and
-          raise it again on every later operation, without reading the pod.
+          raise it again on every later operation, without reading the pod, until
+          ``acknowledge_restart`` is called.
         """
         return await self._run_async(self._check_for_pod_restart_sync)
 
     def _check_for_pod_restart_sync(
         self,
     ) -> PodReplacedError | ContainerRestartedError | None:
-        try:
-            check_for_pod_restart(self._info)
-        except (PodReplacedError, ContainerRestartedError) as e:
-            if self._info.restarted_container_behavior == "raise":
-                with _restart_lock:
-                    # The first restart detected is kept, so that later operations
-                    # raise it too. The cached identity is left as it is.
-                    if self._restart_error is None:
-                        self._restart_error = _copy(e)
-                        raise
-                    kept = self._restart_error
-                # Another check kept one first. Raise that one, as later operations
-                # will.
-                raise _copy(kept) from None
-            if isinstance(e, PodReplacedError):
-                self._info = dataclasses.replace(
-                    self._info,
-                    uid=e.new_uid,
-                    initial_restart_count=e.new_restart_count,
-                )
-                logger.warning(str(e))
-            else:
-                self._info = dataclasses.replace(
-                    self._info,
-                    initial_restart_count=e.restart_count,
-                )
-                logger.warning(
-                    "%s (node %s, runtime class %s)",
-                    e,
-                    e.node_name,
-                    e.runtime_class_name,
-                )
-            return e
-        return None
+        # In "raise" mode acknowledge_restart() can move the cached identity while
+        # this reads the pod. The answer was then compared with the old identity, so
+        # the pod is read again and compared with the new one.
+        while True:
+            info = self._info
+            try:
+                check_for_pod_restart(info)
+            except (PodReplacedError, ContainerRestartedError) as e:
+                if info.restarted_container_behavior == "raise":
+                    with _restart_lock:
+                        if self._info is not info:
+                            continue
+                        # The first restart detected is kept, so that later
+                        # operations raise it too. The cached identity is left as
+                        # it is: only acknowledge_restart() moves it.
+                        if self._restart_error is None:
+                            self._restart_error = _copy(e)
+                            raise
+                        kept = self._restart_error
+                    # Another check kept one first. Raise that one, as later
+                    # operations will and as acknowledge_restart() returns.
+                    raise _copy(kept) from None
+                self._info = _refreshed(self._info, e)
+                if isinstance(e, PodReplacedError):
+                    logger.warning(str(e))
+                else:
+                    logger.warning(
+                        "%s (node %s, runtime class %s)",
+                        e,
+                        e.node_name,
+                        e.runtime_class_name,
+                    )
+                return e
+            if info.restarted_container_behavior == "warn" or self._info is info:
+                return None
 
     def _raise_restart(self) -> None:
         if (error := self._restart_error) is not None:
             raise _copy(error)
+
+    def acknowledge_restart(
+        self,
+    ) -> PodReplacedError | ContainerRestartedError | None:
+        """Accept the restart that a check in "raise" mode detected, if any.
+
+        Operations then run in the new pod or container.
+        """
+        with _restart_lock:
+            error = self._restart_error
+            if error is not None:
+                self._restart_error = None
+                # The identity the error recorded, not the pod's current one: a
+                # restart since then is still to be raised.
+                self._info = _refreshed(self._info, error)
+            return error
 
     async def exec(
         self,

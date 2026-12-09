@@ -14,6 +14,7 @@ from inspect_ai.util import OutputLimitExceededError, SandboxEnvironmentLimits
 from kubernetes.stream.ws_client import ApiException, WSClient  # type: ignore
 from pytest import LogCaptureFixture
 
+from k8s_sandbox import ContainerRestartedError
 from k8s_sandbox._kubernetes_api import get_current_context_name, k8s_client
 from k8s_sandbox._sandbox_environment import K8sError, K8sSandboxEnvironment
 from test.k8s_sandbox.utils import install_sandbox_environments
@@ -663,7 +664,7 @@ async def test_exec_after_container_restart_warns(
         assert "has restarted" in log_warning.records[0].message
 
 
-async def test_exec_after_container_restart_raises(
+async def test_exec_after_container_restart_raises_until_acknowledged(
     log_err: LogCaptureFixture,
 ) -> None:
     async with install_sandbox_environments(
@@ -682,6 +683,11 @@ async def test_exec_after_container_restart_raises(
         with pytest.raises(K8sError) as again:
             await sandbox.exec(["ls"])
         assert "has restarted" in str(again.value.__cause__)
+
+        restart = await sandbox.acknowledge_restart()
+
+        assert isinstance(restart, ContainerRestartedError)
+        assert (await sandbox.exec(["ls"])).success
 
 
 ### #write_file() ###

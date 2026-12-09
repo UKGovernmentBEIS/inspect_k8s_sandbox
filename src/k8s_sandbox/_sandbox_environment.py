@@ -47,9 +47,11 @@ from k8s_sandbox._manager import (
 )
 from k8s_sandbox._pod import Pod
 from k8s_sandbox._pod.error import (
+    ContainerRestartedError,
     ExecutableNotFoundError,
     GetReturncodeError,
     PodError,
+    PodReplacedError,
 )
 from k8s_sandbox._pod.executor import PodOpExecutor
 from k8s_sandbox._prereqs import validate_prereqs
@@ -357,6 +359,25 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             vscode_command=self._get_vscode_connection_command(user),
             container=self._pod.info.default_container_name,
         )
+
+    async def acknowledge_restart(
+        self,
+    ) -> PodReplacedError | ContainerRestartedError | None:
+        """Accept a restart that ``restarted_container_behavior="raise"`` detected.
+
+        Returns the accepted error, or None if no restart was detected. Until this
+        is called, ``exec()``, ``read_file()`` and ``write_file()`` on this sandbox
+        each fail with a ``K8sError`` whose cause is that ``PodReplacedError`` or
+        ``ContainerRestartedError``. Afterwards, they run in the new pod or
+        container.
+
+        Only the detected restart is accepted. One that happened after it, even
+        before this call, is raised by the next operation and needs accepting too.
+
+        The sample's ``files`` and ``setup`` are not applied again, and a
+        replacement pod may not be ready yet.
+        """
+        return self._pod.acknowledge_restart()
 
     @contextmanager
     def _log_op(
