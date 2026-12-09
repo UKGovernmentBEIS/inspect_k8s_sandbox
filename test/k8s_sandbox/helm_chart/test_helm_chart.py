@@ -1101,3 +1101,40 @@ def _assert_isolated(cnps: list[dict[str, Any]], service_name: str) -> None:
 
 def _chart_version(chart_dir: Path) -> str:
     return str(yaml.safe_load((chart_dir / "Chart.yaml").read_text())["version"])
+
+
+def test_sample_metadata_values_pass_the_chart_schema(
+    chart_dir: Path, test_resources_dir: Path
+) -> None:
+    # The sandbox passes referenced sample metadata as --set-string
+    # sampleMetadata<Key>=..., so the built-in chart's schema must accept those keys
+    # (see #293).
+    documents = _run_helm_template(
+        chart_dir,
+        test_resources_dir / "sample-metadata-values.yaml",
+        set_string="sampleMetadataDifficulty=hard,sampleMetadataEvalName=my_eval",
+    )
+
+    config_maps = _get_documents(documents, "ConfigMap")
+    sample_info = next(c for c in config_maps if c["metadata"]["name"] == "sample-info")
+    assert sample_info["metadata"]["annotations"] == {
+        "difficulty": "hard",
+        "eval-name": "my_eval",
+    }
+
+
+@pytest.mark.parametrize(
+    "set_string",
+    [
+        "sampleMetadataDifficulty.nested=hard",
+        "samplemetadataDifficulty=hard",
+        "unknownTopLevelKey=1",
+    ],
+)
+def test_chart_schema_still_rejects_other_unknown_values(
+    chart_dir: Path, set_string: str
+) -> None:
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        _run_helm_template(chart_dir, set_string=set_string)
+
+    assert "values don't meet the specifications of the schema" in excinfo.value.stderr

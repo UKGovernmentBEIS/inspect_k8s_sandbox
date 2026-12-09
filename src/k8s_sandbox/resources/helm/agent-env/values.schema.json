@@ -319,5 +319,11 @@
     "global",
     "services"
   ],
+  "patternProperties": {
+    "^sampleMetadata[A-Za-z0-9]*$": {
+      "type": "string",
+      "description": "Sample metadata passed as Helm --set-string values by the sandbox, e.g. sampleMetadataDifficulty. Reference them from a values file or chart template as .Values.sampleMetadata<Key>."
+    }
+  },
   "additionalProperties": false
 }
