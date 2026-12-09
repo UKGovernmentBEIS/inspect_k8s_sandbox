@@ -38,6 +38,15 @@
   container's termination message (its log tail under
   `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no
   longer lists init containers that completed.
+- **BREAKING CHANGE**: With `restarted_container_behavior="raise"`, every `exec()`,
+  `read_file()` and `write_file()` after a detected Pod replacement or container restart
+  fails with the same `PodReplacedError` or `ContainerRestartedError` (as the cause of a
+  `K8sError`). Previously only the first operation failed and later ones ran in the new
+  Pod or container; to carry on there now, call `acknowledge_restart()`.
+- Add `K8sSandboxEnvironment.acknowledge_restart()` for a solver that wants to carry on
+  after a restart detected with `restarted_container_behavior="raise"`: later operations
+  run in the new Pod or container. It returns the `PodReplacedError` or
+  `ContainerRestartedError` it accepted, or `None`.
 
 ## 2026-10-09 0.14.0
 

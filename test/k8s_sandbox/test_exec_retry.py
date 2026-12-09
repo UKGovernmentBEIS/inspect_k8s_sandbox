@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import websocket
@@ -12,11 +12,13 @@ from k8s_sandbox._pod.error import (
     ExecutableNotFoundError,
     GetReturncodeError,
     PodError,
+    PodReplacedError,
 )
 from k8s_sandbox._sandbox_environment import (
     K8sError,
     K8sSandboxEnvironment,
 )
+from test.k8s_sandbox.pod.test_check_for_pod_restart import _k8s_pod, _make_pod
 
 
 @pytest.fixture(autouse=True)
@@ -365,3 +367,35 @@ class TestWriteFileRetryExhausted:
             await sandbox.write_file("/tmp/test.txt", "hello")
 
         assert mock_write.call_count == 5
+
+
+async def test_kept_restart_is_raised_once_per_call_as_the_cause_of_a_k8s_error():
+    sandbox, _ = _make_sandbox()
+    pod = _make_pod()
+    sandbox._pod = pod
+    with (
+        patch("k8s_sandbox._pod.op.k8s_client") as mock_client,
+        patch("k8s_sandbox._pod.pod.ExecuteOperation") as exec_op,
+        patch("k8s_sandbox._pod.pod.ReadFileOperation") as read_op,
+        patch("k8s_sandbox._pod.pod.WriteFileOperation") as write_op,
+        patch.object(pod, "exec", wraps=pod.exec) as pod_exec,
+        patch.object(pod, "read_file", wraps=pod.read_file) as pod_read,
+        patch.object(pod, "write_file", wraps=pod.write_file) as pod_write,
+    ):
+        read = mock_client.return_value.read_namespaced_pod
+        read.return_value = _k8s_pod("uid-NEW", "default", 0)
+        for call in (
+            lambda: sandbox.exec(["ls"]),  # detects the replacement
+            lambda: sandbox.exec(["ls"]),
+            lambda: sandbox.read_file("/x"),
+            lambda: sandbox.write_file("/x", "y"),
+        ):
+            with pytest.raises(K8sError) as raised:
+                await call()
+            assert isinstance(raised.value.__cause__, PodReplacedError)
+    assert read.call_count == 1
+    # One attempt each: a kept restart is not retried.
+    assert (pod_exec.call_count, pod_read.call_count, pod_write.call_count) == (2, 1, 1)
+    exec_op.return_value.exec.assert_not_called()
+    read_op.return_value.read_file.assert_not_called()
+    write_op.return_value.write_file.assert_not_called()
