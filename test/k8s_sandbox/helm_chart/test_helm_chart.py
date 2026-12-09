@@ -1128,6 +1128,7 @@ def test_sample_metadata_values_pass_the_chart_schema(
     [
         "sampleMetadataDifficulty.nested=hard",
         "samplemetadataDifficulty=hard",
+        "sampleMetadata=hard",
         "unknownTopLevelKey=1",
     ],
 )

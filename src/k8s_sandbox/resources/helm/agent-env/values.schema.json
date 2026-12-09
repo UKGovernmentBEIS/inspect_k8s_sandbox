@@ -320,9 +320,9 @@
     "services"
   ],
   "patternProperties": {
-    "^sampleMetadata[A-Za-z0-9]*$": {
+    "^sampleMetadata[A-Za-z0-9]+$": {
       "type": "string",
-      "description": "Sample metadata passed as Helm --set-string values by the sandbox, e.g. sampleMetadataDifficulty. Reference them from a values file or chart template as .Values.sampleMetadata<Key>."
+      "description": "Sample metadata that the sandbox passes with --set-string. The key is this prefix followed by the metadata key in PascalCase."
     }
   },
   "additionalProperties": false

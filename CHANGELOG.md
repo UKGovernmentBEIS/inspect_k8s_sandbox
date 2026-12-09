@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Fix the built-in chart's `values.schema.json` rejecting `sampleMetadata*` values, so
+- Fix the built-in chart's `values.schema.json` rejecting `sampleMetadata` values, so
   a values file or chart template can reference sample metadata on the built-in chart.
+  These values must be strings, and sample metadata overrides a default set for the same
+  key in a values file.
 - Commands run with `exec()` and no input now receive end-of-input instead of
   waiting until the timeout when they read stdin.
 - Init containers take `env` and `volumeMounts`, so one can write a file into a volume
