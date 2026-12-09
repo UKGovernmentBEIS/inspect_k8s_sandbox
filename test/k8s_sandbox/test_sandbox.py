@@ -679,6 +679,10 @@ async def test_exec_after_container_restart_raises(
         assert "has restarted" in str(exc_info.value.__cause__)
         assert "has restarted" in log_err.records[0].message
 
+        with pytest.raises(K8sError) as again:
+            await sandbox.exec(["ls"])
+        assert "has restarted" in str(again.value.__cause__)
+
 
 ### #write_file() ###
 
