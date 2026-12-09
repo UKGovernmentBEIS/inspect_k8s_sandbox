@@ -107,14 +107,17 @@ Consider using the recommended [Rewrap](https://stkb.github.io/Rewrap/) extensio
 
 ## Changelog
 
-If appropriate, add an entry under the `## Unreleased` heading in `CHANGELOG.md` when
-submitting a PR. Create that heading if the last release consumed it.
+If appropriate, add a changelog entry when submitting a PR: a new Markdown file in
+`changelog.d/`, named after the change (e.g. `changelog.d/gpu-device-reservations.md`),
+holding one or more list items:
 
-Entries under a dated release heading are published history — don't add to or edit
-them. In particular, if a release is cut after you branch, a stale branch can silently
-land your entry in the just-released section (the release commit renames `##
-Unreleased` to the dated heading, so your diff still applies): after rebasing onto
-`main`, check your entry still sits under `## Unreleased`.
+```markdown
+- Fix `read_file()` failing with a `ValidationError` on `kubernetes` 37.
+```
+
+Each PR adds its own file, so two PRs' entries cannot conflict. Don't edit
+`CHANGELOG.md` in a PR: it holds released versions only, and the files in
+`changelog.d/` are collected into it when a release is cut.
 
 ## Releasing
 
@@ -127,8 +130,9 @@ The repo-specific parts are:
 
 - Bump `version` in `pyproject.toml` and run `uv lock` to update `uv.lock`. Set the
   bundled `agent-env` chart version in `Chart.yaml` to match.
-- Replace the `## Unreleased` heading in `CHANGELOG.md` with `## <YYYY-MM-DD> <version>`
-  (see existing entries for the format).
+- After bumping the version, run `uvx scriv collect`. It moves the entries in
+  `changelog.d/` into a new `## <YYYY-MM-DD> <version>` section of `CHANGELOG.md` and
+  deletes the files it collected. Commit both.
 - After merging, tag the release commit `vX.Y.Z` and push the tag.
 
 ## Conventions

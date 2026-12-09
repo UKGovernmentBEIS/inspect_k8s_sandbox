@@ -62,6 +62,14 @@ ignore = [
 convention = "google"
 
 
+[tool.scriv]
+format = "md"
+categories = []
+md_header_level = "2"
+md_html_anchors = false
+version = "literal: pyproject.toml: project.version"
+entry_title_template = "{{ date.strftime('%Y-%m-%d') }} {{ version }}"
+
 [tool.mypy]
 check_untyped_defs = true
 

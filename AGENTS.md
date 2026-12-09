@@ -1,10 +1,11 @@
 # Repo guidance for coding agents
 
-## Changelog (`CHANGELOG.md`)
+## Changelog (`changelog.d/`)
 
-New work goes under the `## Unreleased` heading. Each entry is
-read by a **user of this library** — someone running `inspect eval` against the k8s
-sandbox or writing Helm/compose config. Write for them, not for a reviewer of the diff.
+New work goes in a new file in `changelog.d/` (see `CONTRIBUTING.md`), not in
+`CHANGELOG.md`. Each entry is read by a **user of this library** — someone running
+`inspect eval` against the k8s sandbox or writing Helm/compose config. Write for them,
+not for a reviewer of the diff.
 
 Rules:
 
