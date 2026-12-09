@@ -38,6 +38,8 @@
   container's termination message (its log tail under
   `terminationMessagePolicy: FallbackToLogsOnError`) without cutting it off, and no
   longer lists init containers that completed.
+- Compose to Helm: Convert NVIDIA GPU device reservations
+  (`deploy.resources.reservations.devices`) to `nvidia.com/gpu` requests and limits.
 
 ## 2026-10-09 0.14.0
 
