@@ -28,6 +28,8 @@ jobs:
     name: pytest (helm ${{ matrix.helm-version }}${{ matrix.cluster && ', k8s' || '' }}${{ inputs.dependencies == 'latest' && ', latest deps' || '' }})
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Configure Helm version in devcontainer.json
         run: |
           sed -i 's/"helm": "[^"]*"/"helm": "${{ matrix.helm-version }}"/' .devcontainer/devcontainer.json
