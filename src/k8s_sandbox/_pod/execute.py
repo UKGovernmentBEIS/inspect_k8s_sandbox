@@ -14,7 +14,14 @@ from k8s_sandbox._pod.buffer import LimitedBuffer
 from k8s_sandbox._pod.error import PodError
 from k8s_sandbox._pod.get_returncode import get_returncode
 from k8s_sandbox._pod.op import PodOperation
-from k8s_sandbox._pod.user import EXEC_USER_URL, raise_for_unknown_user, run_as
+from k8s_sandbox._pod.user import (
+    EXEC_USER_URL,
+    NO_RUNUSER,
+    NO_SETGID,
+    NOT_ROOT,
+    raise_for_unknown_user,
+    run_as,
+)
 
 COMPLETED_SENTINEL = "completed-sentinel-value"
 COMPLETED_SENTINEL_PATTERN = re.compile(rf"<{COMPLETED_SENTINEL}-(\d+)>")
@@ -208,7 +215,7 @@ class ExecuteOperation(PodOperation):
         # are expected and can occur for every sample, so keep their diagnostics
         # at DEBUG rather than emitting a warning each time. Unknown users still
         # raise because no fallback makes a name that isn't there work.
-        if "runuser: may not be used by non-root users" in stderr.casefold():
+        if NOT_ROOT.search(stderr):
             logger.debug(
                 "exec(user=%r) failed: the container is not running as root, so "
                 "runuser cannot switch users. Docs: %s\n%s",
@@ -217,11 +224,7 @@ class ExecuteOperation(PodOperation):
                 stderr,
             )
             return
-        # Anchored on the `runuser: ` prefix like the arms above it: `newgrp`,
-        # `sg`, `su` and `login` print the same message body, so an unanchored
-        # match would blame the sandbox's capabilities for a user command's own
-        # failure.
-        if re.search(r"runuser: cannot set groups", stderr, re.IGNORECASE):
+        if NO_SETGID.search(stderr):
             logger.warning(
                 "exec(user=%r) failed: runuser needs CAP_SETGID to call "
                 "setgroups(2), and the container's capabilities appear to have "
@@ -231,7 +234,7 @@ class ExecuteOperation(PodOperation):
                 stderr,
             )
             return
-        if re.search(r"runuser: not found", stderr, re.IGNORECASE):
+        if NO_RUNUSER.search(stderr):
             logger.warning(
                 "exec(user=%r) failed: switching users needs the runuser binary, "
                 "which is not installed in this container. Docs: %s\n%s",

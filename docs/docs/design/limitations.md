@@ -212,6 +212,10 @@ Naming the user the container already runs as needs none of those: that case ski
 `runuser` entirely, so it works on a capability-dropped or non-root container, and on an
 image with no `runuser` installed.
 
+Give the user by name: `runuser` looks users up by name only, so `user="1000"` fails even
+when the image has an account with uid 1000. A uid works only when the container already
+runs as it, because then `runuser` is skipped.
+
 When the switch cannot be made, what happens depends on why. A container that is not
 root, one that has had `CAP_SETGID` dropped, and one without `runuser` installed are all
 properties of the environment rather than bad arguments: each logs a warning and returns

@@ -38,6 +38,51 @@ class TestRaiseForUnsupportedUser:
             "/bin/sh: 1: exec: runuser: not found",
         ],
     )
+    def test_the_message_names_the_reason_runuser_gave(self, stderr: str) -> None:
+        expected = {
+            "does not exist": "does not exist in the container",
+            "non-root": "not running as root",
+            "set groups": "lacks CAP_SETGID",
+            "not found": "runuser is not installed",
+        }
+        reason = next(v for k, v in expected.items() if k in stderr)
+
+        with pytest.raises(SandboxUserUnsupportedError, match=reason):
+            raise_for_unsupported_user(stderr, "agent")
+
+    def test_a_uid_is_told_to_use_a_name(self) -> None:
+        stderr = (
+            "runuser: user 1000 does not exist or the user entry does not contain "
+            "all the required fields"
+        )
+
+        with pytest.raises(
+            SandboxUserUnsupportedError, match="rather than giving a uid"
+        ):
+            raise_for_unsupported_user(stderr, "1000")
+
+    def test_a_path_quoted_in_an_error_does_not_pick_the_reason(self) -> None:
+        stderr = (
+            "/bin/sh: 1: cannot create /runuser: not found: Permission denied\n"
+            "runuser: may not be used by non-root users\n"
+        )
+
+        with pytest.raises(SandboxUserUnsupportedError, match="not running as root"):
+            raise_for_unsupported_user(stderr, "agent")
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "runuser: user agent does not exist or the user entry does not contain "
+            "all the required fields",
+            "runuser: may not be used by non-root users",
+            "runuser: cannot set groups: Operation not permitted",
+            "/bin/sh: 1: exec: runuser: not found",
+            "/bin/sh: line 1: exec: runuser: not found",
+            "/bin/sh: exec: line 0: runuser: not found",
+            "some earlier line\nrunuser: cannot set groups: Operation not permitted\n",
+        ],
+    )
     def test_runuser_failures_raise(self, stderr: str) -> None:
         with pytest.raises(SandboxUserUnsupportedError, match="'agent'"):
             raise_for_unsupported_user(stderr, "agent")
@@ -47,6 +92,11 @@ class TestRaiseForUnsupportedUser:
         [
             "head: /f: Permission denied",
             "newgrp: cannot set groups: Operation not permitted",
+            "/bin/sh: 1: cannot create /runuser: not found: Permission denied",
+            "mkdir: cannot create directory '/runuser: user x does not exist': "
+            "Permission denied",
+            "head: cannot open '/runuser: may not be used by non-root users' for "
+            "reading: Permission denied",
         ],
     )
     def test_other_failures_are_left_alone(self, stderr: str) -> None:

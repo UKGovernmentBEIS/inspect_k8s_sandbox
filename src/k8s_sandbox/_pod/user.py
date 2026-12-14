@@ -47,14 +47,37 @@ def run_as(user: str | None, command: list[str]) -> list[str]:
     ]
 
 
+# Each pattern matches a whole line printed by runuser or the shell exec'ing it. `head`,
+# `mkdir` and the shell quote paths back in their own errors (`/bin/sh: 1: cannot create
+# /runuser: not found: Permission denied`), and `newgrp`, `sg`, `su` and `login` print
+# the same messages under their own prefix.
+UNKNOWN_USER = re.compile(
+    r"^runuser: user \S+ does not exist", re.IGNORECASE | re.MULTILINE
+)
+NOT_ROOT = re.compile(
+    r"^runuser: may not be used by non-root users", re.IGNORECASE | re.MULTILINE
+)
+NO_SETGID = re.compile(r"^runuser: cannot set groups\b", re.IGNORECASE | re.MULTILINE)
+# dash: `/bin/sh: 1: exec: runuser: not found`
+# bash: `/bin/sh: line 1: exec: runuser: not found`
+# busybox: `/bin/sh: exec: line 0: runuser: not found`
+NO_RUNUSER = re.compile(
+    r"^\S+: (?:\d+: |line \d+: )?exec: (?:line \d+: )?runuser: not found$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def raise_for_unknown_user(stderr: str, user: str) -> None:
     """Raise SandboxUserUnsupportedError if `runuser` could not find `user`.
 
     Only call this when the wrapped command failed.
     """
-    if re.search(r"runuser: user \S+ does not exist", stderr, re.IGNORECASE):
+    if UNKNOWN_USER.search(stderr):
+        # runuser looks the user up by name only, so a uid fails even when an
+        # account has it.
+        hint = " Name the user rather than giving a uid." if user.isdigit() else ""
         raise SandboxUserUnsupportedError(
-            f"User '{user}' does not exist in the container. "
+            f"User '{user}' does not exist in the container.{hint} "
             f"Docs: {EXEC_USER_URL}\n{stderr}"
         )
 
@@ -62,27 +85,19 @@ def raise_for_unknown_user(stderr: str, user: str) -> None:
 def raise_for_unsupported_user(stderr: str, user: str) -> None:
     """Raise SandboxUserUnsupportedError if `run_as` could not switch to `user`.
 
-    Only call this when the wrapped command failed. Each pattern is anchored on
-    the `runuser: ` prefix because `newgrp`, `sg`, `su` and `login` print the
-    same message bodies.
+    Only call this when the wrapped command failed.
     """
     raise_for_unknown_user(stderr, user)
     reasons = (
+        (NOT_ROOT, "cannot be switched to: the container is not running as root"),
+        (NO_SETGID, "cannot be switched to: the container lacks CAP_SETGID"),
         (
-            r"runuser: may not be used by non-root users",
-            "cannot be switched to: the container is not running as root",
-        ),
-        (
-            r"runuser: cannot set groups",
-            "cannot be switched to: the container lacks CAP_SETGID",
-        ),
-        (
-            r"runuser: not found",
+            NO_RUNUSER,
             "cannot be switched to: runuser is not installed in the container",
         ),
     )
     for pattern, reason in reasons:
-        if re.search(pattern, stderr, re.IGNORECASE):
+        if pattern.search(stderr):
             raise SandboxUserUnsupportedError(
                 f"User '{user}' {reason}. Docs: {EXEC_USER_URL}\n{stderr}"
             )
