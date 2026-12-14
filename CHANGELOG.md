@@ -47,6 +47,15 @@
   after a restart detected with `restarted_container_behavior="raise"`: later operations
   run in the new Pod or container. It returns the `PodReplacedError` or
   `ContainerRestartedError` it accepted, or `None`.
+- A `read_file()` or `write_file()` that failed checks for a Pod replacement or
+  container restart before it is sent again, also with `INSPECT_POD_RESTART_CHECK=false`.
+- With `restarted_container_behavior="raise"`, an `exec()`, `read_file()` or
+  `write_file()` that was sent again checks once more after it succeeds, and raises the
+  restart instead of returning: Kubernetes can show a restart only after the check that
+  precedes the resend. If the Pod cannot be read then, the operation's result stands, a
+  warning is logged, and the sandbox's next operation checks first.
+- With `restarted_container_behavior="raise"`, a warning names the node and runtime
+  class of a container restart when it is first detected, as `warn` mode's does.
 
 ## 2026-10-09 0.14.0
 
