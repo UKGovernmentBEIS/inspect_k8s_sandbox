@@ -1,7 +1,8 @@
 """Integration tests for behaviour after the sandbox pod has been replaced.
 
 These exercise the full path: `K8sSandboxEnvironment.exec` → tenacity retry →
-`Pod.exec` → `check_for_pod_restart` → identity refresh. The unit tests in
+`Pod.exec` → `check_for_pod_restart` → identity refresh, and in "raise" mode
+`K8sSandboxEnvironment.acknowledge_restart()`. The unit tests in
 `test/k8s_sandbox/pod/test_check_for_pod_restart.py` cover those layers in
 isolation; this module guards against callers looping on a stale UID.
 
@@ -26,8 +27,8 @@ from kubernetes import config as kube_config  # type: ignore
 
 from k8s_sandbox import (
     K8sError,
+    K8sSandboxEnvironment,
     K8sSandboxEnvironmentConfig,
-    PodReplacedError,
 )
 
 pytestmark = pytest.mark.req_k8s
@@ -75,11 +76,12 @@ class _ReplacedWarnings(logging.Handler):
 
 @solver
 def _replacement_probe() -> Solver:
-    """Runs exec, replaces the pod, runs exec twice more, records outcomes."""
+    """Replaces the pod, then records two execs, an acknowledge and a third exec."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         sb = sandbox()
-        info = sb._sandbox._pod.info  # type: ignore[attr-defined]
+        k8s = sb.as_type(K8sSandboxEnvironment)
+        info = k8s._pod.info
 
         before = await sb.exec(["echo", "before"])
         assert before.success and before.stdout.strip() == "before"
@@ -93,32 +95,38 @@ def _replacement_probe() -> Solver:
             original_uid,
         )
 
-        first_exc_type: str | None = None
-        first_cause_is_pod_replaced: bool = False
-        first_stdout: str | None = None
+        async def attempt(label: str) -> dict:
+            try:
+                result = await sb.exec(["echo", label])
+            except K8sError as e:
+                cause = e.__cause__
+                return {
+                    "stdout": None,
+                    "cause": type(cause).__name__ if cause else None,
+                    "cause_new_uid": getattr(cause, "new_uid", None),
+                }
+            return {"stdout": result.stdout.strip(), "cause": None}
+
         warnings = _ReplacedWarnings()
         pod_logger = logging.getLogger("k8s_sandbox._pod.pod")
         pod_logger.addHandler(warnings)
         try:
-            try:
-                r1 = await sb.exec(["echo", "after-1"])
-                first_stdout = r1.stdout
-            except K8sError as e:
-                first_exc_type = type(e).__name__
-                first_cause_is_pod_replaced = isinstance(e.__cause__, PodReplacedError)
-
-            r2 = await sb.exec(["echo", "after-2"])
+            first = await attempt("after-1")
+            second = await attempt("after-2")
+            acknowledged = await k8s.acknowledge_restart()
+            third = await attempt("after-3")
         finally:
             pod_logger.removeHandler(warnings)
 
         state.metadata["probe"] = {
             "original_uid": original_uid,
             "new_uid": new_uid,
-            "first_exc_type": first_exc_type,
-            "first_cause_is_pod_replaced": first_cause_is_pod_replaced,
-            "first_stdout": first_stdout,
-            "second_success": r2.success,
-            "second_stdout": r2.stdout,
+            "first": first,
+            "second": second,
+            "acknowledged": type(acknowledged).__name__ if acknowledged else None,
+            "acknowledged_new_uid": getattr(acknowledged, "new_uid", None),
+            "third": third,
+            "cached_uid_after": k8s._pod.info.uid,
             "replaced_warnings": warnings.count,
         }
         return state
@@ -143,30 +151,31 @@ def _run_probe(behavior: str) -> dict:
 
 
 def test_warn_mode_warns_once_and_recovers_from_pod_replacement() -> None:
-    """Both execs after the replacement succeed, and it is warned about once."""
+    """Every exec after the replacement succeeds, and it is warned about once."""
     probe = _run_probe("warn")
     assert probe["original_uid"] != probe["new_uid"]
-    assert probe["first_exc_type"] is None, (
-        f"warn mode should not raise; got {probe['first_exc_type']}"
-    )
-    assert probe["first_stdout"] is not None
-    assert probe["first_stdout"].strip() == "after-1"
-    assert probe["second_success"]
-    assert probe["second_stdout"].strip() == "after-2"
-    # A second warning means the second exec still compared against the old UID.
+    assert probe["first"] == {"stdout": "after-1", "cause": None}
+    assert probe["second"] == {"stdout": "after-2", "cause": None}
+    # Warn mode has already moved to the new pod, so there is nothing to accept.
+    assert probe["acknowledged"] is None
+    assert probe["third"] == {"stdout": "after-3", "cause": None}
+    assert probe["cached_uid_after"] == probe["new_uid"]
+    # A second warning means a later exec still compared against the old UID.
     assert probe["replaced_warnings"] == 1
 
 
-def test_raise_mode_raises_then_recovers_after_pod_replacement() -> None:
-    """The first exec after the replacement raises; the second succeeds."""
+def test_raise_mode_raises_until_the_replacement_is_acknowledged() -> None:
+    """Every exec raises PodReplacedError until acknowledge_restart() is called."""
     probe = _run_probe("raise")
     assert probe["original_uid"] != probe["new_uid"]
-    assert probe["first_exc_type"] is not None, (
-        "raise mode should raise on the first exec after replacement"
-    )
-    assert probe["first_cause_is_pod_replaced"], (
-        f"expected __cause__ to be PodReplacedError; "
-        f"got {probe['first_exc_type']} with no PodReplacedError cause"
-    )
-    assert probe["second_success"]
-    assert probe["second_stdout"].strip() == "after-2"
+    raised = {
+        "stdout": None,
+        "cause": "PodReplacedError",
+        "cause_new_uid": probe["new_uid"],
+    }
+    assert probe["first"] == raised
+    assert probe["second"] == raised
+    assert probe["acknowledged"] == "PodReplacedError"
+    assert probe["acknowledged_new_uid"] == probe["new_uid"]
+    assert probe["third"] == {"stdout": "after-3", "cause": None}
+    assert probe["cached_uid_after"] == probe["new_uid"]
