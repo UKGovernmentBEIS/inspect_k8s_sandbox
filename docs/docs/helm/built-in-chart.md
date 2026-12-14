@@ -186,6 +186,11 @@ access to other ports and protocols. Wildcard subdomains (e.g.  `*.aisi.org`) re
 [SNI limiting](https://docs.cilium.io/en/latest/security/policy/layer4/#limit-tls-server-name-indication-sni)
 (see Domain Fronting below).
 
+Each entry matches only the name it gives, so `google.com` does not allow
+`www.google.com`. A `*.` prefix matches one level of subdomain: `*.google.com` allows
+`www.google.com`, but not `google.com` itself or `a.b.google.com`. If an agent needs
+both a domain and its `www` subdomain, list both.
+
 #### Domain Fronting
 
 [Domain Fronting](https://www.zscaler.com/blogs/security-research/analysis-domain-fronting-technique-abuse-and-hiding-cdns) can be leveraged to circumvent cillium networking constraints. In order to avoid this threat:

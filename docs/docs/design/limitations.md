@@ -43,8 +43,34 @@ You can reduce the impact of a container restarting by using persistent volumes.
 
 The framework will issue a warning if a container restarts during an eval. If a
 subsequent `exec()` fails after a detected restart, the restart is raised as the cause
-regardless of mode. If you set the `restarted_container_behaviour` parameter to `raise`,
+regardless of mode. If you set the `restarted_container_behavior` parameter to `raise`,
 the eval will fail the sample immediately on detection, even if `exec()` has not failed.
+Every later `exec()`, `read_file()` and `write_file()` on that sandbox then raises the
+same error again, so the failure is not lost if the first one is caught.
+
+A solver that would rather carry on can catch the error and accept the restart with
+`acknowledge_restart()` on that sandbox, after which its operations run in the new Pod or
+container:
+
+```python
+from inspect_ai.util import sandbox
+from k8s_sandbox import K8sError, K8sSandboxEnvironment
+
+try:
+    result = await sandbox().exec(["ls"])
+except K8sError:
+    restart = await sandbox().as_type(K8sSandboxEnvironment).acknowledge_restart()
+    if restart is None:
+        raise  # some other failure
+    ...  # e.g. tell the agent that its sandbox restarted and what it may have lost
+```
+
+It returns the `PodReplacedError` or `ContainerRestartedError` it accepted, or `None` if
+no restart was detected. Each sandbox of a sample keeps and accepts its own restart, and
+only the one that was detected is accepted: a restart since then, even one before the
+call, is raised by the next operation and needs accepting too. The sample's `files` and
+`setup` are not applied again, and a replacement Pod may not be ready yet, so the first
+operations after it can fail.
 
 ??? question "Why not use Jobs over StatefulSets?"
 
@@ -157,7 +183,7 @@ Transient network or infrastructure errors during `exec()`, `read_file()`, and `
 
 Note that retries cannot guarantee idempotency — if a command partially executed before the error, it may run again on retry.
 
-## Must run as root to use the `user` parameter in `exec()` { #exec-user }
+## Must run as root to use the `user` parameter in `exec()`, `read_file()` and `write_file()` { #exec-user }
 
 In Kubernetes, a container runs as a single user. The user can be specified in the
 `values.yaml` file. For example, if using the [built-in Helm
@@ -186,12 +212,21 @@ Naming the user the container already runs as needs none of those: that case ski
 `runuser` entirely, so it works on a capability-dropped or non-root container, and on an
 image with no `runuser` installed.
 
+Give the user by name: `runuser` looks users up by name only, so `user="1000"` fails even
+when the image has an account with uid 1000. A uid works only when the container already
+runs as it, because then `runuser` is skipped.
+
 When the switch cannot be made, what happens depends on why. A container that is not
 root, one that has had `CAP_SETGID` dropped, and one without `runuser` installed are all
 properties of the environment rather than bad arguments: each logs a warning and returns
 a failed `ExecResult`, so a caller which probes with a user can fall back to the
-container's own user. Only naming a user that does not exist raises, since no fallback
-makes an absent account work.
+container's own user. Only naming a user that does not exist raises
+(`SandboxUserUnsupportedError`), since no fallback makes an absent account work.
+
+`read_file()` and `write_file()` take a `user` on the same terms, and the file is read or
+written with that user's permissions. When the switch cannot be made, for any of the
+reasons above, they raise `SandboxUserUnsupportedError`. Without a `user` they run as the
+container's own user, not `default_user`.
 
 ## Images are not automatically built, tagged or pushed
 

@@ -10,10 +10,15 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from inspect_ai.util import OutputLimitExceededError, SandboxEnvironmentLimits
+from inspect_ai.util import (
+    OutputLimitExceededError,
+    SandboxEnvironmentLimits,
+    SandboxUserUnsupportedError,
+)
 from kubernetes.stream.ws_client import ApiException, WSClient  # type: ignore
 from pytest import LogCaptureFixture
 
+from k8s_sandbox import ContainerRestartedError
 from k8s_sandbox._kubernetes_api import get_current_context_name, k8s_client
 from k8s_sandbox._sandbox_environment import K8sError, K8sSandboxEnvironment
 from test.k8s_sandbox.utils import install_sandbox_environments
@@ -101,6 +106,25 @@ async def test_exec_with_success(
     assert result.success
     assert result.returncode == 0
     assert result.stdout.strip() == "Hello, World!"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("cmd", "returncode"),
+    [
+        (["cat"], 0),
+        (["bash", "--login", "-c", "bash"], 0),
+        (["sh", "-c", "read value"], 1),
+    ],
+)
+async def test_exec_without_input_reaches_eof(
+    sandbox: K8sSandboxEnvironment, cmd: list[str], returncode: int
+) -> None:
+    result = await sandbox.exec(cmd, timeout=5)
+
+    assert result.returncode == returncode
+    assert result.success == (returncode == 0)
+    assert result.stdout == ""
     assert result.stderr == ""
 
 
@@ -283,34 +307,36 @@ async def test_exec_user(sandbox: K8sSandboxEnvironment, cmd: list[str]) -> None
 async def test_exec_user_when_specified_user_does_not_exist(
     sandbox: K8sSandboxEnvironment,
 ) -> None:
-    with pytest.raises(K8sError) as excinfo:
+    with pytest.raises(SandboxUserUnsupportedError) as excinfo:
         await sandbox.exec(["whoami"], user="foo")
 
-    error_msg = str(excinfo.value.__cause__)
-    assert (
-        "The user parameter 'foo' provided to exec() does not appear to exist in the "
-        "container" in error_msg
-    )
+    error_msg = str(excinfo.value)
+    assert "User 'foo' does not exist in the container" in error_msg
     assert "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user" in error_msg
 
 
 async def test_exec_user_when_not_running_as_root(
-    sandbox_non_root: K8sSandboxEnvironment, log_warning: LogCaptureFixture
+    sandbox_non_root: K8sSandboxEnvironment, caplog: LogCaptureFixture
 ) -> None:
-    # A container that cannot perform the switch is a property of the environment
-    # rather than a bad argument, so this warns and returns a failed ExecResult. That
-    # lets a caller which probes with a user fall back to the container's own user, as
-    # inspect-ai does when injecting its sandbox tools.
-    result = await sandbox_non_root.exec(["whoami"], user="nobody")
+    # Expected probes return a failed ExecResult and log at DEBUG, allowing
+    # callers to retry as the container's own user without warning-log noise.
+    with caplog.at_level(logging.DEBUG, logger="k8s_sandbox._pod.execute"):
+        result = await sandbox_non_root.exec(["whoami"], user="nobody")
 
     assert not result.success
     assert "may not be used by non-root users" in result.stderr
-    assert any(
-        "the container is not running as root" in record.message
+    records = [
+        record
+        for record in caplog.records
+        if "the container is not running as root" in record.message
         and "https://k8s-sandbox.aisi.org.uk/design/limitations#exec-user"
         in record.message
-        for record in log_warning.records
-    )
+    ]
+    assert records
+    assert all(record.levelno == logging.DEBUG for record in records)
+
+    fallback = await sandbox_non_root.exec(["whoami"])
+    assert fallback.success
 
 
 async def test_exec_user_when_runuser_not_installed(
@@ -360,6 +386,15 @@ async def test_exec_timeout(
 
     assert "Command timed out after 1s" in str(excinfo)
     assert not log_err.records
+
+
+async def test_exec_returns_command_exit_124_within_timeout(
+    sandbox: K8sSandboxEnvironment,
+) -> None:
+    result = await sandbox.exec(["sh", "-c", "timeout 1 sleep 10"], timeout=30)
+
+    assert result.returncode == 124
+    assert not result.success
 
 
 async def test_exec_raises_permission_error(
@@ -630,7 +665,7 @@ async def test_exec_after_container_restart_warns(
         assert "has restarted" in log_warning.records[0].message
 
 
-async def test_exec_after_container_restart_raises(
+async def test_exec_after_container_restart_raises_until_acknowledged(
     log_err: LogCaptureFixture,
 ) -> None:
     async with install_sandbox_environments(
@@ -645,6 +680,15 @@ async def test_exec_after_container_restart_raises(
 
         assert "has restarted" in str(exc_info.value.__cause__)
         assert "has restarted" in log_err.records[0].message
+
+        with pytest.raises(K8sError) as again:
+            await sandbox.exec(["ls"])
+        assert "has restarted" in str(again.value.__cause__)
+
+        restart = await sandbox.acknowledge_restart()
+
+        assert isinstance(restart, ContainerRestartedError)
+        assert (await sandbox.exec(["ls"])).success
 
 
 ### #write_file() ###
@@ -862,6 +906,28 @@ async def test_read_file_permission_error(
 ) -> None:
     with pytest.raises(PermissionError):
         await sandbox_non_root.read_file("/etc/shadow")
+
+    assert not log_err.records
+
+
+async def test_file_ops_as_unknown_user_raise_user_unsupported(
+    sandbox: K8sSandboxEnvironment, log_err: LogCaptureFixture
+) -> None:
+    with pytest.raises(SandboxUserUnsupportedError, match="does not exist"):
+        await sandbox.read_file("/etc/hostname", user="nonexistent")
+    with pytest.raises(SandboxUserUnsupportedError, match="does not exist"):
+        await sandbox.write_file("/tmp/unknown-user.txt", "x", user="nonexistent")
+
+    assert not log_err.records
+
+
+async def test_file_ops_as_root_in_non_root_container_raise_user_unsupported(
+    sandbox_non_root: K8sSandboxEnvironment, log_err: LogCaptureFixture
+) -> None:
+    with pytest.raises(SandboxUserUnsupportedError, match="not running as root"):
+        await sandbox_non_root.read_file("/etc/hostname", user="root")
+    with pytest.raises(SandboxUserUnsupportedError, match="not running as root"):
+        await sandbox_non_root.write_file("/tmp/as-root.txt", "x", user="root")
 
     assert not log_err.records
 
