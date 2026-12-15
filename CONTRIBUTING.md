@@ -108,6 +108,12 @@ nightly CI run installs the newest dependency releases, however new, and runs th
 that token. Give each new workflow a `permissions:` block that asks for what it needs,
 as `docs.yml` does with `contents: write`.
 
+A workflow with a write token must not restore an Actions cache (`actions/cache`, or
+the `cache:` input of a `setup-*` action). The nightly run happens on `main`, so it can
+save a cache that any other workflow on `main` restores, and the `permissions:` block
+does not limit cache writes. Pin the tools such a workflow installs to a version, as
+`docs.yml` does with `uv`.
+
 ## Documentation
 
 Consider using the recommended [Rewrap](https://stkb.github.io/Rewrap/) extension

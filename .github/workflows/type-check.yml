@@ -16,8 +16,7 @@ jobs:
           python-version: 3.11
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade uv
-          pip install uv
-          uv sync --extra dev
+          python -m pip install uv==0.8.22
+          uv sync --extra dev --locked
       - name: Type check with mypy
         run: uv run mypy .
