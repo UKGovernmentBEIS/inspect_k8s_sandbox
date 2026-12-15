@@ -32,31 +32,3 @@ jobs:
       dependencies: latest
   pre-commit:
     uses: ./.github/workflows/pre-commit.yml
-  report-nightly-failure:
-    # Its own job: the jobs above run the newest dependency releases and keep the
-    # read-only token.
-    needs: [lint, format, type-check, test, test-latest-dependencies, pre-commit]
-    if: >-
-      ${{ always() && github.event_name == 'schedule' &&
-      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TITLE: Nightly CI failed
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    steps:
-      - name: Open an issue, or comment on the open one
-        run: |
-          number=$(gh issue list --state open --author app/github-actions \
-            --search "in:title \"$TITLE\"" --json number,title \
-            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Failed again: $RUN_URL"
-          else
-            gh issue create --title "$TITLE" --body "The nightly run failed: $RUN_URL
-
-          It runs the tests on \`main\` with the locked dependencies and with the newest releases \`pyproject.toml\` allows. Close this issue once a nightly run passes."
-          fi
