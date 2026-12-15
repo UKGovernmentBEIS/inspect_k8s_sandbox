@@ -100,6 +100,14 @@ pre-commit run --all-files
 These hooks are automatically run as part of CI. When run in CI, no changes are made to
 your code; the check simply fails.
 
+### Workflow permissions
+
+The repo's default `GITHUB_TOKEN` permission is read-only, and Actions can't create or
+approve PRs (Settings → Actions → General → Workflow permissions). Keep it that way: the
+nightly CI run installs the newest dependency releases, however new, and runs them with
+that token. Give each new workflow a `permissions:` block that asks for what it needs,
+as `docs.yml` does with `contents: write`.
+
 ## Documentation
 
 Consider using the recommended [Rewrap](https://stkb.github.io/Rewrap/) extension
