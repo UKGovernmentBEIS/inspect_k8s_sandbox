@@ -1,0 +1,12 @@
+services:
+  default:
+    image: "python:3.12-bookworm"
+additionalResources:
+  - |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: sample-info
+      annotations:
+        difficulty: "{{ .Values.sampleMetadataDifficulty }}"
+        eval-name: "{{ .Values.sampleMetadataEvalName }}"
