@@ -114,6 +114,9 @@ save a cache that any other workflow on `main` restores, and the `permissions:` 
 does not limit cache writes. Pin the tools such a workflow installs to a version, as
 `docs.yml` does with `uv`.
 
+Refer to an action by its full commit SHA, with the version in a comment
+(`actions/checkout@<sha> # v4.4.0`): a tag can be moved to other code.
+
 ## Documentation
 
 Consider using the recommended [Rewrap](https://stkb.github.io/Rewrap/) extension
