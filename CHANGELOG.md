@@ -54,6 +54,8 @@
   after a restart detected with `restarted_container_behavior="raise"`: later operations
   run in the new Pod or container. It returns the `PodReplacedError` or
   `ContainerRestartedError` it accepted, or `None`.
+- Compose to Helm: Convert NVIDIA GPU device reservations
+  (`deploy.resources.reservations.devices`) to `nvidia.com/gpu` requests and limits.
 
 ## 2026-10-09 0.14.0
 
