@@ -494,6 +494,35 @@ def test_built_in_chart_gets_no_extra_values_for_unreferenced_metadata() -> None
     assert result == {}
 
 
+@pytest.mark.parametrize("empty_key", ["_", "---", "   ", " - _ "])
+def test_metadata_to_extra_values_skips_empty_keys(empty_key: str) -> None:
+    # Keys made only of separators normalise to an empty string, which would be passed
+    # as the bare "sampleMetadata" key because the built-in chart's schema pattern
+    # contains that text (see the review on #294).
+    result = _metadata_to_extra_values({empty_key: "value"}, DEFAULT_CHART, None)
+
+    assert result == {}
+    assert "sampleMetadata" not in result
+
+
+def test_metadata_to_extra_values_keeps_valid_keys_alongside_empty_keys(
+    tmp_path: Path,
+) -> None:
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    (templates_dir / "test.yaml").write_text(
+        "sampleMetadata {{ .Values.sampleMetadataDifficulty }}"
+    )
+
+    result = _metadata_to_extra_values(
+        {"_": "underscore", "difficulty": "hard", "---": "hyphens", "": "empty"},
+        tmp_path,
+        None,
+    )
+
+    assert result == {"sampleMetadataDifficulty": "hard"}
+
+
 def test_validate_no_null_values_with_valid_data() -> None:
     """Test that validation passes for valid data without null values."""
     valid_data = {
