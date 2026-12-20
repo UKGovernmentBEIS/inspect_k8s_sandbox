@@ -563,6 +563,14 @@ def _metadata_to_extra_values(
             )
             continue
         pascal = _key_to_pascal(key)
+        if not pascal:
+            # A key made only of separators (e.g. "_") would give the bare
+            # "sampleMetadata" key, which the chart schema rejects.
+            log_warn(
+                "Skipping sample metadata key with no letters or digits",
+                key=key,
+            )
+            continue
         helm_key = f"sampleMetadata{pascal}"
         if helm_key in extra_values:
             log_warn(

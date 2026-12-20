@@ -636,6 +636,20 @@ labels:
 The `k8s_sandbox` package automatically includes the Inspect task name as an annotation.
 This may be useful for determining which task a Pod belongs to.
 
+## Sample metadata
+
+A values file or additional resource can reference the current sample's metadata. The
+Helm key is the prefix `sampleMetadata` followed by the metadata key in PascalCase. For
+example, `{{ .Values.sampleMetadataDifficulty }}` in an `additionalResources` entry is
+replaced with the sample's `difficulty` metadata. The sandbox passes these values with
+`--set-string`, so they are always strings, and they override any default set for the
+same key in a values file. Only metadata keys that are referenced in the values file or
+the chart are passed.
+
+Avoid writing a literal `sampleMetadata` key in the chart itself (for example in a
+comment or description), because the sandbox treats a metadata key as referenced if its
+Helm key appears anywhere in the chart directory.
+
 ## Render chart without installing
 
 ```sh
