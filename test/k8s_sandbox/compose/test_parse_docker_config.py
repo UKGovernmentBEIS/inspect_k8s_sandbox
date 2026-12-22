@@ -85,6 +85,30 @@ def test_unsupported_file_type(tmp_file: TmpFileFixture) -> None:
         parse_docker_config(str(values_file))
 
 
+def test_docker_extension_does_not_change_helm_values(tmp_file: TmpFileFixture) -> None:
+    def helm_values(contents: str) -> object:
+        config = parse_docker_config(str(tmp_file("compose.yaml", contents)))
+        with ComposeConfigValuesSource(config).values_file() as values_file:
+            assert values_file is not None
+            return yaml.safe_load(values_file.read_text())
+
+    compose = """
+services:
+  default:
+    image: ubuntu
+x-k8s:
+  allow_domains: [example.com]
+"""
+    docker = """
+x-inspect_docker_sandbox:
+  project_prefix: example
+  unsafe_allow_writable_host_mounts: false
+  future_option: true
+"""
+
+    assert helm_values(compose + docker) == helm_values(compose)
+
+
 def test_security_opt_reaches_converter_via_compose_entrypoint(
     tmp_file: TmpFileFixture,
 ) -> None:

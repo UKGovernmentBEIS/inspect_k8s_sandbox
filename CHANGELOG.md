@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accept and ignore the top-level `x-inspect_docker_sandbox` key in Compose files.
 - Commands run with `exec()` and no input now receive end-of-input instead of
   waiting until the timeout when they read stdin.
 - Init containers take `env` and `volumeMounts`, so one can write a file into a volume

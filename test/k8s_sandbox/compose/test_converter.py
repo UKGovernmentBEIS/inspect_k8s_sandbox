@@ -71,6 +71,51 @@ services:
     convert_compose_to_helm_values(compose_path)
 
 
+@pytest.mark.parametrize("key", ["x-inspect_k8_sandbox", "x-other"])
+def test_rejects_unknown_top_level_extension(
+    tmp_compose: TmpComposeFixture, key: str
+) -> None:
+    compose_path = tmp_compose(f"""
+services:
+  default:
+    image: ubuntu
+{key}:
+  allow_domains: [example.com]
+""")
+
+    with pytest.raises(ComposeConverterError, match=f"Unsupported top-level.*{key}"):
+        convert_compose_to_helm_values(compose_path)
+
+
+def test_rejects_service_level_docker_extension(tmp_compose: TmpComposeFixture) -> None:
+    compose_path = tmp_compose("""
+services:
+  default:
+    image: ubuntu
+    x-inspect_docker_sandbox:
+      project_prefix: example
+""")
+
+    with pytest.raises(
+        ComposeConverterError, match="service.*x-inspect_docker_sandbox"
+    ):
+        convert_compose_to_helm_values(compose_path)
+
+
+@pytest.mark.parametrize("value", ["", "true", "[example]"])
+def test_ignores_docker_extension_without_validation(
+    tmp_compose: TmpComposeFixture, value: str
+) -> None:
+    compose_path = tmp_compose(f"""
+services:
+  default:
+    image: ubuntu
+x-inspect_docker_sandbox: {value}
+""")
+
+    convert_compose_to_helm_values(compose_path)
+
+
 def test_ensures_services_key_exists(tmp_compose: TmpComposeFixture) -> None:
     compose_path = tmp_compose("""
 volumes:
