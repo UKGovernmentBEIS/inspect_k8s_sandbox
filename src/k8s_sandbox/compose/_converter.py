@@ -19,6 +19,9 @@ COMPOSE_SCHEMA_PATH = (
 # per-service). Listed canonical-first only for stable error messages.
 _EXTENSION_KEYS = ("x-inspect_k8s_sandbox", "x-k8s")
 
+# As defined in inspect_ai: inspect-specific Docker sandbox configuration.
+_DOCKER_EXTENSION_KEY = "x-inspect_docker_sandbox"
+
 
 class ComposeConverterError(Exception):
     """Raised when an error occurs converting a Docker Compose file to Helm values."""
@@ -61,6 +64,8 @@ def convert_compose_to_helm_values(compose_file: Path) -> dict[str, Any]:
     # additional configuration to Docker Compose files for use in Helm values.
     if extensions := _pop_extension(compose, f"Compose file: '{compose_file}'."):
         result.update(_convert_extensions(extensions, compose_file))
+    # Ignore any Inspect-specific Docker extension keys.
+    compose.pop(_DOCKER_EXTENSION_KEY, None)
     # Ignore the version key.
     compose.pop("version", None)
     if compose:
