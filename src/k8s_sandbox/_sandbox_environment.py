@@ -4,6 +4,7 @@ import re
 import shlex
 import sys
 import tempfile
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Generator, Literal, cast, overload
@@ -24,7 +25,7 @@ from inspect_ai.util import (
 )
 from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel, TypeAdapter
-from tenacity import retry_if_exception, stop_after_attempt, wait_exponential_jitter
+from tenacity import RetryCallState, retry_if_exception, wait_exponential_jitter
 from tenacity.asyncio import AsyncRetrying
 
 from k8s_sandbox._error import K8sError
@@ -87,10 +88,51 @@ _PERMANENT_TYPES = (
     IsADirectoryError,
 )
 
+_MAX_ATTEMPTS = 5
+# On EKS a new node's certificate is usually approved within about 60 seconds.
+_NODE_CERTIFICATE_WAIT_SECONDS = 120
+
 
 def _check_file_user(user: str | None) -> None:
     if user == "":
         raise SandboxUserUnsupportedError("The file user must not be empty.")
+
+
+def _node_has_no_certificate(e: BaseException | None) -> bool:
+    """Whether the API server could not open a TLS connection to the pod's node.
+
+    A new node can run pods before its kubelet's serving certificate is approved. Until
+    then the API server cannot pass on any operation, so none has run and sending one
+    again is safe.
+    """
+    if not isinstance(e, ApiException):
+        return False
+    text = str(e)
+    return (
+        "Handshake status 500" in text
+        and "error dialing backend: remote error: tls: internal error" in text
+    )
+
+
+class _StopRetrying:
+    """Stops after 5 attempts, or later while the node has no certificate.
+
+    Those attempts are limited by time instead, and do not use up the 5. Holds the state
+    of one operation, so it needs a new instance per call.
+    """
+
+    def __init__(self) -> None:
+        self._other_failures = 0
+
+    def __call__(self, state: RetryCallState) -> bool:
+        error = state.outcome.exception() if state.outcome else None
+        if _node_has_no_certificate(error):
+            return (
+                state.attempt_number >= _MAX_ATTEMPTS
+                and (state.seconds_since_start or 0) >= _NODE_CERTIFICATE_WAIT_SECONDS
+            )
+        self._other_failures += 1
+        return self._other_failures >= _MAX_ATTEMPTS
 
 
 def _retry() -> AsyncRetrying:
@@ -98,7 +140,7 @@ def _retry() -> AsyncRetrying:
     # `self` and mutates _retry_state, so a shared instance is not safe for
     # concurrent use.
     return AsyncRetrying(
-        stop=stop_after_attempt(5),
+        stop=_StopRetrying(),
         wait=wait_exponential_jitter(initial=1, max=10),
         retry=retry_if_exception(
             lambda e: isinstance(e, _TRANSIENT_TYPES)
@@ -420,12 +462,18 @@ class K8sSandboxEnvironment(SandboxEnvironment):
         log_kwargs = dict(
             pod=self._pod.info.name, task_name=self.release.task_name, **log_kwargs
         )
+        started = time.monotonic()
         with inspect_trace_action(op, **log_kwargs):
             try:
                 yield
             except expected_exceptions:
                 raise
             except Exception as e:
+                if _node_has_no_certificate(e):
+                    log_kwargs["hint"] = (
+                        f"Gave up after {time.monotonic() - started:.0f}s: the pod's "
+                        "node probably has no approved kubelet serving certificate."
+                    )
                 # Whilst Inspect's trace_action will have logged the exception, log it
                 # at ERROR level here for user visibility.
                 log_error(f"Error during: {op}.", cause=e, **log_kwargs)
