@@ -54,6 +54,9 @@
   after a restart detected with `restarted_container_behavior="raise"`: later operations
   run in the new Pod or container. It returns the `PodReplacedError` or
   `ContainerRestartedError` it accepted, or `None`.
+- Fix `exec()`, `read_file()` and `write_file()` failing with `tls: internal error` on a
+  node that has just joined the cluster. They are now retried for about 2 minutes, until
+  the node's kubelet serving certificate is approved.
 
 ## 2026-10-09 0.14.0
 
