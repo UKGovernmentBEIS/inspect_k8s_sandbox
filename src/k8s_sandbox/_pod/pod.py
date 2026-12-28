@@ -88,7 +88,7 @@ class Pod:
         return self._info
 
     async def check_for_pod_restart(
-        self,
+        self, *, concurrency: bool = True
     ) -> PodReplacedError | ContainerRestartedError | None:
         """Check whether the pod has been replaced or its container has restarted.
 
@@ -101,7 +101,9 @@ class Pod:
           raise it again on every later operation, without reading the pod, until
           ``acknowledge_restart`` is called.
         """
-        return await self._run_async(self._check_for_pod_restart_sync)
+        return await self._run_async(
+            self._check_for_pod_restart_sync, concurrency=concurrency
+        )
 
     def _check_for_pod_restart_sync(
         self,
@@ -170,6 +172,8 @@ class Pod:
         env: dict[str, str],
         user: str | None,
         timeout: int | None,
+        *,
+        concurrency: bool = True,
     ) -> ExecResult[str]:
         """
         Execute a command in a pod.
@@ -214,21 +218,24 @@ class Pod:
             no timeout. If provided, SIGTERM will be sent to cmd once the timeout has
             elapsed. This is enforced by the `timeout` command on the pod. This will not
             terminate background processes started by cmd.
+          concurrency (bool): Whether the command and its restart checks count
+            towards the pod operation limit.
         """
-        warned_restart = await self.check_for_pod_restart()
+        warned_restart = await self.check_for_pod_restart(concurrency=concurrency)
         executor = ExecuteOperation(self._info)
         result = await self._run_async(
-            lambda: executor.exec(cmd, stdin, cwd, env, user, timeout)
+            lambda: executor.exec(cmd, stdin, cwd, env, user, timeout),
+            concurrency=concurrency,
         )
         if not result.success:
             if warned_restart is not None:
                 raise warned_restart
-            await self._diagnose_restart_after_failed_exec()
+            await self._diagnose_restart_after_failed_exec(concurrency=concurrency)
         return result
 
-    async def _diagnose_restart_after_failed_exec(self) -> None:
+    async def _diagnose_restart_after_failed_exec(self, *, concurrency: bool) -> None:
         try:
-            restart = await self.check_for_pod_restart()
+            restart = await self.check_for_pod_restart(concurrency=concurrency)
         except (PodReplacedError, ContainerRestartedError):
             raise
         except Exception:
@@ -279,7 +286,9 @@ class Pod:
         reader = ReadFileOperation(self._info)
         await self._run_async(lambda: reader.read_file(src, dst, user))
 
-    async def _run_async(self, callable: Callable[[], T]) -> T:
+    async def _run_async(
+        self, callable: Callable[[], T], *, concurrency: bool = True
+    ) -> T:
         """Run a synchronous function asynchronously."""
         if self._restart_error is not None:
             # Suspended first, as queueing would: a caller that retries in a loop
@@ -292,6 +301,11 @@ class Pod:
             # operation waited in the executor's queue.
             self._raise_restart()
             return callable()
+
+        if not concurrency:
+            # Bypass both the semaphore and the bounded pod worker pool. A command
+            # holding the last slot may be waiting for this call to complete.
+            return await asyncio.to_thread(run)
 
         executor = PodOpExecutor.get_instance()
         return await executor.queue_operation(run)

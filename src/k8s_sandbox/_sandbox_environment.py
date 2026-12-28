@@ -290,7 +290,6 @@ class K8sSandboxEnvironment(SandboxEnvironment):
         # Ignored. Inspect docs: "For sandbox implementations this parameter is advisory
         # (they should only use it if potential unreliablity exists in their runtime)."
         timeout_retry: bool = True,
-        # To be implemented - see https://github.com/UKGovernmentBEIS/inspect_k8s_sandbox/issues/126
         concurrency: bool = True,
     ) -> ExecResult[str]:
         log_kwargs = dict(cmd=cmd, stdin=input, cwd=cwd, env=env, timeout=timeout)
@@ -314,7 +313,13 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             async for attempt in _retry():
                 with attempt:
                     result = await self._pod.exec(
-                        cmd, input, cwd, env or {}, user, timeout
+                        cmd,
+                        input,
+                        cwd,
+                        env or {},
+                        user,
+                        timeout,
+                        concurrency=concurrency,
                     )
             log_trace(f"Completed: {op}.", **(log_kwargs | {"result": result}))
             return result
@@ -499,6 +504,8 @@ class K8sSandboxEnvironmentConfig(BaseModel, frozen=True):
     restarted_container_behavior: Literal["warn", "raise"] = "warn"
     max_pod_ops: int | None = None
     """Maximum number of concurrent pod operations. Defaults to cpu_count * 4.
+
+    Calls to `exec(concurrency=False)` do not count towards this limit.
 
     The limit is process-wide, not per-task: whichever task initialises the
     executor first fixes it for the process. Set the same value on every task

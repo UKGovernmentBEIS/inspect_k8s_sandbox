@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,6 +16,7 @@ from k8s_sandbox._pod.error import (
     PodError,
     PodReplacedError,
 )
+from k8s_sandbox._pod.executor import PodOpExecutor
 from k8s_sandbox._sandbox_environment import (
     K8sError,
     K8sSandboxEnvironment,
@@ -79,6 +82,45 @@ def _make_sandbox_with_mock_write() -> tuple[K8sSandboxEnvironment, AsyncMock]:
 
 def _success_result() -> ExecResult[str]:
     return ExecResult(success=True, returncode=0, stdout="ok", stderr="")
+
+
+async def test_exec_without_concurrency_bypasses_busy_pod_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandbox, _ = _make_sandbox()
+    sandbox._pod = _make_pod()
+    monkeypatch.setattr(PodOpExecutor, "_instance", PodOpExecutor(max_pod_ops=1))
+    # Inspect caches concurrency limits by name across tests.
+    slot = asyncio.Semaphore(1)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+
+    def execute(cmd: list[str], *_: object) -> ExecResult[str]:
+        if cmd == ["block"]:
+            loop.call_soon_threadsafe(started.set)
+            release.wait(timeout=10)
+            return _success_result()
+        # A non-zero exit also exercises the post-exec restart check.
+        return ExecResult(success=False, returncode=1, stdout="", stderr="")
+
+    with (
+        patch("k8s_sandbox._pod.executor.concurrency", return_value=slot),
+        patch("k8s_sandbox._pod.pod.check_for_pod_restart") as check,
+        patch("k8s_sandbox._pod.pod.ExecuteOperation.exec", side_effect=execute),
+    ):
+        busy = asyncio.create_task(sandbox.exec(["block"]))
+        try:
+            async with asyncio.timeout(5):
+                await started.wait()
+                assert slot.locked()
+                result = await sandbox.exec(["false"], concurrency=False)
+        finally:
+            release.set()
+            await busy
+
+    assert result.returncode == 1
+    assert check.call_count == 3
 
 
 class TestExecRetryTransient:
