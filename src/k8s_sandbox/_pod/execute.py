@@ -26,6 +26,10 @@ from k8s_sandbox._pod.user import (
 COMPLETED_SENTINEL = "completed-sentinel-value"
 COMPLETED_SENTINEL_PATTERN = re.compile(rf"<{COMPLETED_SENTINEL}-(\d+)>")
 
+# 48 KiB encodes to a 64 KiB shell argument. Split on three-byte boundaries
+# so only the final chunk can have base64 padding.
+_ECHO_CHUNK_BYTES = 48 * 1024
+
 logger = logging.getLogger(__name__)
 
 
@@ -86,7 +90,7 @@ class ExecuteOperation(PodOperation):
             for key, value in env.items():
                 yield f"export {shlex.quote(key)}={shlex.quote(value)}\n"
             if stdin is not None:
-                yield self._pipe_user_input(stdin)
+                yield from self._pipe_user_input(stdin)
             # The WebSocket stays open; only the user command should see EOF.
             input_redirect = " </dev/null" if stdin is None else ""
             yield (
@@ -107,17 +111,22 @@ class ExecuteOperation(PodOperation):
 
         return "".join(generate())
 
-    def _pipe_user_input(self, stdin: str | bytes) -> str:
-        # Encode the user-provided input as base64 for 2 reasons:
-        # 1. To avoid issues with special characters (e.g. new lines) in the input.
-        # 2. To support binary input (e.g. null byte).
-        stdin_b64 = base64.b64encode(
-            stdin if isinstance(stdin, bytes) else stdin.encode("utf-8")
-        ).decode("ascii")
-        # Pipe user input. Simply writing it to the shell's stdin after a command e.g.
-        # `cat` results in `cat` blocking indefinitely as there is no way to close the
-        # stdin stream in v4.channel.k8s.io.
-        return f"echo '{stdin_b64}' | base64 -d | "
+    def _pipe_user_input(self, stdin: str | bytes) -> Generator[str, None, None]:
+        # Base64 protects shell metacharacters and preserves binary input.
+        data = stdin if isinstance(stdin, bytes) else stdin.encode("utf-8")
+        # The pipe supplies EOF even though v4.channel.k8s.io keeps stdin open.
+        if len(data) <= _ECHO_CHUNK_BYTES:
+            yield f"echo '{base64.b64encode(data).decode('ascii')}' | base64 -d | "
+            return
+
+        # A single large echo can run out of memory expanding its argument,
+        # leaving a successful command with empty stdin. Feed one decoder with
+        # bounded shell arguments, independently of WebSocket frame boundaries.
+        yield "{\n"
+        for start in range(0, len(data), _ECHO_CHUNK_BYTES):
+            chunk = data[start : start + _ECHO_CHUNK_BYTES]
+            yield f"echo '{base64.b64encode(chunk).decode('ascii')}'\n"
+        yield "} | base64 -d | "
 
     def _prefix_timeout(self, timeout: int | None) -> str:
         if timeout is None:

@@ -528,6 +528,24 @@ class TestRootlessProbeLogging:
 
 
 class TestCommandStdin:
+    @pytest.mark.skipif(os.name != "posix", reason="Requires a POSIX shell")
+    def test_large_binary_input_round_trips(self) -> None:
+        # Span several chunks and leave a partial base64 block at the end.
+        data = bytes(range(256)) * 1024 + b"\x00"
+        executor = ExecuteOperation(MagicMock())
+        script = "".join(executor._pipe_user_input(data)) + "cat\n"
+
+        result = subprocess.run(
+            ["/bin/sh"],
+            input=script.encode(),
+            capture_output=True,
+            timeout=10,
+            check=True,
+        )
+
+        assert result.stdout == data
+        assert result.stderr == b""
+
     @pytest.mark.parametrize("timeout", [None, 30])
     @pytest.mark.parametrize("stdin", [None, "", b"", "hello"])
     def test_only_missing_input_is_redirected(
