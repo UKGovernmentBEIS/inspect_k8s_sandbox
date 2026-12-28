@@ -42,3 +42,6 @@ These operations are typically I/O bound (from the client's perspective). Do bea
 mind that these operations are routed through the Kubernetes API server.
 
 Inspect's console output shows the number of Pod operations currently in progress.
+Calls to `exec(concurrency=False)` bypass this limit and are excluded from the count.
+This lets Inspect poll a service even when all slots are occupied by commands waiting
+for that service.
