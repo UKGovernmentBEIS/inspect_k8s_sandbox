@@ -213,6 +213,19 @@ def test_warn_mode_logs_the_node_and_runtime_class_of_a_restart(caplog):
     assert "(node node-1, runtime class gvisor)" in caplog.text
 
 
+def test_raise_mode_logs_the_node_and_runtime_class_of_a_restart_once(caplog):
+    pod = _make_pod()
+    with patch("k8s_sandbox._pod.op.k8s_client") as mock_client:
+        mock_client.return_value.read_namespaced_pod.return_value = _k8s_pod(
+            uid="uid-OLD", container_name="default", restart_count=1
+        )
+        with caplog.at_level("WARNING"):
+            for _ in range(2):
+                with pytest.raises(ContainerRestartedError):
+                    pod._check_for_pod_restart_sync()
+    assert caplog.text.count("(node node-1, runtime class gvisor)") == 1
+
+
 async def test_an_operation_queued_when_a_restart_is_kept_does_not_run(monkeypatch):
     monkeypatch.setenv("INSPECT_POD_RESTART_CHECK", "false")
     pod = _make_pod()

@@ -43,6 +43,16 @@ def _copy(
     return type(error)(**vars(error))
 
 
+def _warn_of_restart(error: ContainerRestartedError) -> None:
+    # For the operator: the error's message can reach the agent and has neither.
+    logger.warning(
+        "%s (node %s, runtime class %s)",
+        error,
+        error.node_name,
+        error.runtime_class_name,
+    )
+
+
 def _refreshed(
     info: PodInfo, error: PodReplacedError | ContainerRestartedError
 ) -> PodInfo:
@@ -121,10 +131,13 @@ class Pod:
                         # The first restart detected is kept, so that later
                         # operations raise it too. The cached identity is left as
                         # it is: only acknowledge_restart() moves it.
-                        if self._restart_error is None:
-                            self._restart_error = _copy(e)
-                            raise
                         kept = self._restart_error
+                        if kept is None:
+                            self._restart_error = _copy(e)
+                    if kept is None:
+                        if isinstance(e, ContainerRestartedError):
+                            _warn_of_restart(e)
+                        raise
                     # Another check kept one first. Raise that one, as later
                     # operations will and as acknowledge_restart() returns.
                     raise _copy(kept) from None
@@ -132,12 +145,7 @@ class Pod:
                 if isinstance(e, PodReplacedError):
                     logger.warning(str(e))
                 else:
-                    logger.warning(
-                        "%s (node %s, runtime class %s)",
-                        e,
-                        e.node_name,
-                        e.runtime_class_name,
-                    )
+                    _warn_of_restart(e)
                 return e
             if info.restarted_container_behavior == "warn" or self._info is info:
                 return None

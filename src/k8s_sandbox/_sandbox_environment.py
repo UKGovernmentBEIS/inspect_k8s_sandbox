@@ -6,7 +6,16 @@ import sys
 import tempfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Generator, Literal, cast, overload
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Generator,
+    Literal,
+    TypeVar,
+    cast,
+    overload,
+)
 
 import websocket
 from inspect_ai.solver._task_state import sample_state
@@ -63,6 +72,8 @@ from k8s_sandbox.compose._compose import (
     parse_docker_config,
 )
 
+T = TypeVar("T")
+
 MIN_DESIRED_SOFT = 100000
 
 _TRANSIENT_TYPES = (
@@ -113,6 +124,9 @@ class K8sSandboxEnvironment(SandboxEnvironment):
     """An Inspect sandbox environment for a Kubernetes (k8s) cluster."""
 
     _rlimit_adjusted = False
+    # The check after a resend could not read the pod: the next file operation checks
+    # first, as exec() always does.
+    _restart_check_owed: object | None = None
 
     def __init__(self, release: Release, pod: Pod, config: _ResolvedConfig):
         self.release = release
@@ -311,11 +325,10 @@ class K8sSandboxEnvironment(SandboxEnvironment):
 
         op = "K8s execute command in Pod"
         with self._log_op(op, expected_exceptions, **log_kwargs):
-            async for attempt in _retry():
-                with attempt:
-                    result = await self._pod.exec(
-                        cmd, input, cwd, env or {}, user, timeout
-                    )
+            result = await self._send(
+                op,
+                lambda _: self._pod.exec(cmd, input, cwd, env or {}, user, timeout),
+            )
             log_trace(f"Completed: {op}.", **(log_kwargs | {"result": result}))
             return result
 
@@ -330,10 +343,14 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             IsADirectoryError,
             SandboxUserUnsupportedError,
         )
-        with self._log_op("K8s write file to Pod", expected_exceptions, file=file):
-            async for attempt in _retry():
-                with attempt:
-                    await self._pod.write_file(data, Path(file), user)
+
+        async def write(resend: bool) -> None:
+            await self._check_before_file_operation(resend)
+            await self._pod.write_file(data, Path(file), user)
+
+        op = "K8s write file to Pod"
+        with self._log_op(op, expected_exceptions, file=file):
+            await self._send(op, write)
 
     @overload
     async def read_file(
@@ -361,12 +378,16 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                 OutputLimitExceededError,
                 SandboxUserUnsupportedError,
             )
-            with self._log_op("K8s read file from Pod", expected_exceptions, file=file):
-                async for attempt in _retry():
-                    with attempt:
-                        temp_file.seek(0)
-                        temp_file.truncate()
-                        await self._pod.read_file(Path(file), temp_file, user)
+
+            async def read(resend: bool) -> None:
+                await self._check_before_file_operation(resend)
+                temp_file.seek(0)
+                temp_file.truncate()
+                await self._pod.read_file(Path(file), temp_file, user)
+
+            op = "K8s read file from Pod"
+            with self._log_op(op, expected_exceptions, file=file):
+                await self._send(op, read)
                 temp_file.seek(0)
                 return (
                     temp_file.read() if not text else temp_file.read().decode("utf-8")
@@ -381,6 +402,63 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             vscode_command=self._get_vscode_connection_command(user),
             container=self._pod.info.default_container_name,
         )
+
+    async def _send(self, op: str, send: Callable[[bool], Awaitable[T]]) -> T:
+        """Send an operation, and again after a transient failure.
+
+        ``send`` is told whether it is a resend.
+        """
+        # A resend's answer, be it a result or an error, may come from a new container,
+        # which has lost what the sample left in the old one.
+        resent = False
+        try:
+            async for attempt in _retry():
+                with attempt:
+                    resent = attempt.retry_state.attempt_number > 1
+                    result = await send(resent)
+        except (PodReplacedError, ContainerRestartedError):
+            raise
+        except Exception:
+            if resent:
+                await self._check_after_resend(op)
+            raise
+        if resent:
+            await self._check_after_resend(op)
+        return result
+
+    async def _check_before_file_operation(self, resend: bool) -> None:
+        """Check for a restart before a resend, or when an earlier check is owed."""
+        # Kubernetes may show a restart only after the failure.
+        owed = self._restart_check_owed
+        if resend or owed:
+            await self._pod.check_for_pod_restart()
+            # Not one that came to be owed while this read the pod.
+            if self._restart_check_owed is owed:
+                self._restart_check_owed = None
+
+    async def _check_after_resend(self, op: str) -> None:
+        """In "raise" mode, check for a restart after a resent operation is answered."""
+        if self._pod.info.restarted_container_behavior != "raise":
+            return
+        # Kubernetes can show the restart only now. Retried by itself: a failed read
+        # of the pod must not send the operation a third time.
+        try:
+            async for check in _retry():
+                with check:
+                    await self._pod.check_for_pod_restart()
+        except (PodReplacedError, ContainerRestartedError):
+            raise
+        except Exception as e:
+            # A pod that cannot be read does not undo the operation's outcome.
+            # The check is owed instead: a file operation sent once makes none of its
+            # own where INSPECT_POD_RESTART_CHECK is off.
+            self._restart_check_owed = object()
+            log_warn(
+                "restart check after a resend gave up: keeping the operation's outcome",
+                op=op,
+                pod=self._pod.info.name,
+                error=f"{type(e).__name__}: {e}",
+            )
 
     async def acknowledge_restart(
         self,
