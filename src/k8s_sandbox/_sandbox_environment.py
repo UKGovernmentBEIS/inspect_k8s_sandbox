@@ -17,6 +17,7 @@ from inspect_ai.util import (
     SandboxConnection,
     SandboxEnvironment,
     SandboxEnvironmentConfigType,
+    SandboxUserUnsupportedError,
     is_compose_yaml,
     is_dockerfile,
     sandboxenv,
@@ -85,6 +86,11 @@ _PERMANENT_TYPES = (
     FileNotFoundError,
     IsADirectoryError,
 )
+
+
+def _check_file_user(user: str | None) -> None:
+    if user == "":
+        raise SandboxUserUnsupportedError("The file user must not be empty.")
 
 
 def _retry() -> AsyncRetrying:
@@ -301,6 +307,7 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             UnicodeDecodeError,
             PermissionError,
             OutputLimitExceededError,
+            SandboxUserUnsupportedError,
         )
         if user is None:
             user = self._config.default_user
@@ -316,10 +323,17 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             log_trace(f"Completed: {op}.", **(log_kwargs | {"result": result}))
             return result
 
-    async def write_file(self, file: str, contents: str | bytes) -> None:
+    async def write_file(
+        self, file: str, contents: str | bytes, *, user: str | None = None
+    ) -> None:
+        _check_file_user(user)
         data = contents.encode("utf-8") if isinstance(contents, str) else contents
         # Do not log these at error level or re-raise as enriched K8sError.
-        expected_exceptions = (PermissionError, IsADirectoryError)
+        expected_exceptions = (
+            PermissionError,
+            IsADirectoryError,
+            SandboxUserUnsupportedError,
+        )
         op = "K8s write file to Pod"
         with self._log_op(op, expected_exceptions, file=file):
             async for attempt in _retry():
@@ -328,16 +342,23 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                     await self._check_before_attempt(
                         attempt.retry_state.attempt_number > 1
                     )
-                    await self._pod.write_file(data, Path(file))
+                    await self._pod.write_file(data, Path(file), user)
             await self._check_after_resend(op, attempt.retry_state.attempt_number)
 
     @overload
-    async def read_file(self, file: str, text: Literal[True] = True) -> str: ...
+    async def read_file(
+        self, file: str, text: Literal[True] = True, *, user: str | None = None
+    ) -> str: ...
 
     @overload
-    async def read_file(self, file: str, text: Literal[False]) -> bytes: ...
+    async def read_file(
+        self, file: str, text: Literal[False], *, user: str | None = None
+    ) -> bytes: ...
 
-    async def read_file(self, file: str, text: bool = True) -> str | bytes:
+    async def read_file(
+        self, file: str, text: bool = True, *, user: str | None = None
+    ) -> str | bytes:
+        _check_file_user(user)
         # Create and open a temporary file on the client system which the file will be
         # written to.
         with tempfile.NamedTemporaryFile("w+b") as temp_file:
@@ -348,6 +369,7 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                 PermissionError,
                 IsADirectoryError,
                 OutputLimitExceededError,
+                SandboxUserUnsupportedError,
             )
             op = "K8s read file from Pod"
             with self._log_op(op, expected_exceptions, file=file):
@@ -359,7 +381,7 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                         )
                         temp_file.seek(0)
                         temp_file.truncate()
-                        await self._pod.read_file(Path(file), temp_file)
+                        await self._pod.read_file(Path(file), temp_file, user)
                 await self._check_after_resend(op, attempt.retry_state.attempt_number)
                 temp_file.seek(0)
                 return (
