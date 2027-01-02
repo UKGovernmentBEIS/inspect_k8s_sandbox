@@ -104,12 +104,6 @@ def _check_file_user(user: str | None) -> None:
         raise SandboxUserUnsupportedError("The file user must not be empty.")
 
 
-def _is_transient(error: BaseException) -> bool:
-    return isinstance(error, _TRANSIENT_TYPES) and not isinstance(
-        error, _PERMANENT_TYPES
-    )
-
-
 def _retry() -> AsyncRetrying:
     # Must create a new instance per call: AsyncRetrying.__aiter__ returns
     # `self` and mutates _retry_state, so a shared instance is not safe for
@@ -117,7 +111,10 @@ def _retry() -> AsyncRetrying:
     return AsyncRetrying(
         stop=stop_after_attempt(5),
         wait=wait_exponential_jitter(initial=1, max=10),
-        retry=retry_if_exception(_is_transient),
+        retry=retry_if_exception(
+            lambda e: isinstance(e, _TRANSIENT_TYPES)
+            and not isinstance(e, _PERMANENT_TYPES)
+        ),
         reraise=True,
     )
 
@@ -411,8 +408,8 @@ class K8sSandboxEnvironment(SandboxEnvironment):
 
         ``send`` is told whether it is a resend.
         """
-        # A resend's answer, be it a result or an error that is not retried, may come
-        # from a new container, which has lost what the sample left in the old one.
+        # A resend's answer, be it a result or an error, may come from a new container,
+        # which has lost what the sample left in the old one.
         resent = False
         try:
             async for attempt in _retry():
@@ -421,8 +418,8 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                     result = await send(resent)
         except (PodReplacedError, ContainerRestartedError):
             raise
-        except Exception as e:
-            if resent and not _is_transient(e):
+        except Exception:
+            if resent:
                 await self._check_after_resend(op)
             raise
         if resent:

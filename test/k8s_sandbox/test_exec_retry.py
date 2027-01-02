@@ -267,6 +267,17 @@ class TestRestartCheckAfterResend:
         assert isinstance(error.value.__cause__, ContainerRestartedError)
         assert sent.call_count == 2
 
+    async def test_the_last_attempts_error_does_not_hide_a_restart(self) -> None:
+        sandbox, mock_pod, sent = _make_sandbox_sending("read_file")
+        sent.side_effect = PodError("unrecognised error reading file")
+        mock_pod.check_for_pod_restart.side_effect = [*[None] * 4, _restarted(137)]
+
+        with pytest.raises(K8sError) as error:
+            await sandbox.read_file("/f")
+
+        assert isinstance(error.value.__cause__, ContainerRestartedError)
+        assert sent.call_count == 5
+
     async def test_a_failed_pod_read_does_not_send_it_a_third_time(self) -> None:
         sandbox, mock_pod, sent = _make_sandbox_sending("exec")
         mock_pod.check_for_pod_restart.side_effect = [_UNREADABLE, None]
