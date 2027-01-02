@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -217,14 +218,6 @@ class TestExecRetryExhausted:
         assert mock_exec.call_count == 5
 
 
-# What each takes, and how often it checks for a restart here before it is sent again:
-# exec() checks in Pod.exec, which these tests replace.
-_OPERATIONS = [
-    pytest.param("exec", (["echo", "hello"],), 0, id="exec"),
-    pytest.param("read_file", ("/tmp/f",), 1, id="read_file"),
-    pytest.param("write_file", ("/tmp/f", "x"), 1, id="write_file"),
-]
-
 _UNREADABLE = ApiException(status=503, reason="Service Unavailable")
 
 
@@ -240,15 +233,29 @@ def _make_sandbox_sending(
     return sandbox, mock_pod, sent
 
 
-@pytest.mark.parametrize(("operation", "args", "checks_before_resend"), _OPERATIONS)
 class TestRestartCheckAfterResend:
     """In "raise" mode an operation sent again is not answered from a new container."""
 
-    async def test_a_result_from_a_restarted_container_is_not_returned(
-        self, operation: str, args: tuple[object, ...], checks_before_resend: int
+    @pytest.mark.parametrize("answer", [_success_result(), FileNotFoundError("/f")])
+    @pytest.mark.parametrize(
+        ("operation", "args", "checks_before_resend"),
+        [
+            # exec() checks in Pod.exec, which is replaced here.
+            pytest.param("exec", (["echo", "hello"],), 0, id="exec"),
+            pytest.param("read_file", ("/f",), 1, id="read_file"),
+            pytest.param("write_file", ("/f", "x"), 1, id="write_file"),
+        ],
+    )
+    async def test_an_answer_from_a_restarted_container_raises_the_restart(
+        self,
+        operation: str,
+        args: tuple[object, ...],
+        checks_before_resend: int,
+        answer: object,
     ) -> None:
         """Kubernetes may show a restart only after the check that precedes a resend."""
         sandbox, mock_pod, sent = _make_sandbox_sending(operation)
+        sent.side_effect = [ConnectionError("cut"), answer]
         mock_pod.check_for_pod_restart.side_effect = [
             *[None] * checks_before_resend,
             _restarted(137),
@@ -260,39 +267,14 @@ class TestRestartCheckAfterResend:
         assert isinstance(error.value.__cause__, ContainerRestartedError)
         assert sent.call_count == 2
 
-    async def test_a_failed_pod_read_does_not_send_it_a_third_time(
-        self, operation: str, args: tuple[object, ...], checks_before_resend: int
-    ) -> None:
-        sandbox, mock_pod, sent = _make_sandbox_sending(operation)
-        mock_pod.check_for_pod_restart.side_effect = [
-            *[None] * checks_before_resend,
-            _UNREADABLE,
-            None,
-        ]
+    async def test_a_failed_pod_read_does_not_send_it_a_third_time(self) -> None:
+        sandbox, mock_pod, sent = _make_sandbox_sending("exec")
+        mock_pod.check_for_pod_restart.side_effect = [_UNREADABLE, None]
 
-        await getattr(sandbox, operation)(*args)
+        await sandbox.exec(["echo", "hello"])
 
         assert sent.call_count == 2
-        assert mock_pod.check_for_pod_restart.await_count == checks_before_resend + 2
-
-    async def test_a_pod_that_cannot_be_read_does_not_fail_what_succeeded(
-        self,
-        caplog: pytest.LogCaptureFixture,
-        operation: str,
-        args: tuple[object, ...],
-        checks_before_resend: int,
-    ) -> None:
-        sandbox, mock_pod, sent = _make_sandbox_sending(operation)
-        mock_pod.check_for_pod_restart.side_effect = [
-            *[None] * checks_before_resend,
-            *[_UNREADABLE] * 5,
-        ]
-
-        with caplog.at_level("WARNING"):
-            await getattr(sandbox, operation)(*args)
-
-        assert sent.call_count == 2
-        assert "keeping the operation's result" in caplog.text
+        assert mock_pod.check_for_pod_restart.await_count == 2
 
     @pytest.mark.parametrize(
         ("behavior", "resent"),
@@ -303,46 +285,59 @@ class TestRestartCheckAfterResend:
             pytest.param("warn", True, id="warn-mode"),
         ],
     )
-    async def test_no_other_operation_reads_its_pod_after_it_succeeds(
-        self,
-        operation: str,
-        args: tuple[object, ...],
-        checks_before_resend: int,
-        behavior: str,
-        resent: bool,
+    async def test_no_other_operation_reads_its_pod_at_its_end(
+        self, behavior: str, resent: bool
     ) -> None:
         sandbox, mock_pod, _ = _make_sandbox_sending(
-            operation, resent=resent, behavior=behavior
+            "exec", resent=resent, behavior=behavior
         )
 
-        await getattr(sandbox, operation)(*args)
+        await sandbox.exec(["echo", "hello"])
 
-        checks = mock_pod.check_for_pod_restart.await_count
-        assert checks == (checks_before_resend if resent else 0)
+        mock_pod.check_for_pod_restart.assert_not_awaited()
+
+    async def test_a_pod_that_cannot_be_read_is_checked_before_the_next_file_operation(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        sandbox, mock_pod, sent = _make_sandbox_sending("exec")
+        mock_pod.write_file = AsyncMock()
+        mock_pod.check_for_pod_restart.side_effect = [*[_UNREADABLE] * 5, None]
+
+        with caplog.at_level("WARNING"):
+            result = await sandbox.exec(["echo", "hello"])
+
+        assert result.success
+        assert sent.call_count == 2
+        assert "keeping the operation's outcome" in caplog.text
+        await sandbox.write_file("/f", "x")
+        assert mock_pod.check_for_pod_restart.await_count == 6
+        await sandbox.write_file("/f", "x")
+        assert mock_pod.check_for_pod_restart.await_count == 6
 
 
-@pytest.mark.parametrize(
-    ("then", "args"),
-    [("read_file", ("/tmp/f",)), ("write_file", ("/tmp/f", "x"))],
-    ids=["read_file", "write_file"],
-)
-async def test_a_check_the_pod_could_not_be_read_for_is_made_before_the_next_operation(
-    then: str, args: tuple[object, ...]
-) -> None:
-    """A file operation sent once checks nothing by itself where its check is off.
+async def test_a_check_that_began_before_another_was_owed_does_not_settle_it() -> None:
+    sandbox, mock_pod, _ = _make_sandbox_sending("read_file")
+    mock_pod.write_file = AsyncMock()
+    reading, answer = asyncio.Event(), asyncio.Event()
 
-    The next exec() needs no reminder: Pod.exec, which these tests replace, checks.
-    """
-    sandbox, mock_pod, _ = _make_sandbox_sending("exec")
-    mock_pod.check_for_pod_restart.side_effect = [*[_UNREADABLE] * 5, None]
+    async def slow_check() -> None:
+        reading.set()
+        await answer.wait()
+
+    mock_pod.check_for_pod_restart.side_effect = slow_check
+    read = asyncio.create_task(sandbox.read_file("/tmp/f"))
+    await reading.wait()
+    mock_pod.check_for_pod_restart.side_effect = _UNREADABLE
+    mock_pod.exec = AsyncMock(side_effect=[ConnectionError("cut"), _success_result()])
     await sandbox.exec(["echo", "hello"])
-    setattr(mock_pod, then, AsyncMock(return_value=_success_result()))
+    mock_pod.check_for_pod_restart.side_effect = None
+    answer.set()
+    await read
+    mock_pod.check_for_pod_restart.reset_mock()
 
-    await getattr(sandbox, then)(*args)
+    await sandbox.write_file("/tmp/f", "x")
 
-    assert mock_pod.check_for_pod_restart.await_count == 6
-    await getattr(sandbox, then)(*args)
-    assert mock_pod.check_for_pod_restart.await_count == 6
+    assert mock_pod.check_for_pod_restart.await_count == 1
 
 
 # -- read_file retry tests --

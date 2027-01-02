@@ -6,7 +6,16 @@ import sys
 import tempfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Generator, Literal, cast, overload
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Generator,
+    Literal,
+    TypeVar,
+    cast,
+    overload,
+)
 
 import websocket
 from inspect_ai.solver._task_state import sample_state
@@ -63,6 +72,8 @@ from k8s_sandbox.compose._compose import (
     parse_docker_config,
 )
 
+T = TypeVar("T")
+
 MIN_DESIRED_SOFT = 100000
 
 _TRANSIENT_TYPES = (
@@ -93,6 +104,12 @@ def _check_file_user(user: str | None) -> None:
         raise SandboxUserUnsupportedError("The file user must not be empty.")
 
 
+def _is_transient(error: BaseException) -> bool:
+    return isinstance(error, _TRANSIENT_TYPES) and not isinstance(
+        error, _PERMANENT_TYPES
+    )
+
+
 def _retry() -> AsyncRetrying:
     # Must create a new instance per call: AsyncRetrying.__aiter__ returns
     # `self` and mutates _retry_state, so a shared instance is not safe for
@@ -100,10 +117,7 @@ def _retry() -> AsyncRetrying:
     return AsyncRetrying(
         stop=stop_after_attempt(5),
         wait=wait_exponential_jitter(initial=1, max=10),
-        retry=retry_if_exception(
-            lambda e: isinstance(e, _TRANSIENT_TYPES)
-            and not isinstance(e, _PERMANENT_TYPES)
-        ),
+        retry=retry_if_exception(_is_transient),
         reraise=True,
     )
 
@@ -115,7 +129,7 @@ class K8sSandboxEnvironment(SandboxEnvironment):
     _rlimit_adjusted = False
     # The check after a resend could not read the pod: the next file operation checks
     # first, as exec() always does.
-    _restart_check_owed = False
+    _restart_check_owed: object | None = None
 
     def __init__(self, release: Release, pod: Pod, config: _ResolvedConfig):
         self.release = release
@@ -314,12 +328,10 @@ class K8sSandboxEnvironment(SandboxEnvironment):
 
         op = "K8s execute command in Pod"
         with self._log_op(op, expected_exceptions, **log_kwargs):
-            async for attempt in _retry():
-                with attempt:
-                    result = await self._pod.exec(
-                        cmd, input, cwd, env or {}, user, timeout
-                    )
-            await self._check_after_resend(op, attempt.retry_state.attempt_number)
+            result = await self._send(
+                op,
+                lambda _: self._pod.exec(cmd, input, cwd, env or {}, user, timeout),
+            )
             log_trace(f"Completed: {op}.", **(log_kwargs | {"result": result}))
             return result
 
@@ -334,16 +346,14 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             IsADirectoryError,
             SandboxUserUnsupportedError,
         )
+
+        async def write(resend: bool) -> None:
+            await self._check_before_file_operation(resend)
+            await self._pod.write_file(data, Path(file), user)
+
         op = "K8s write file to Pod"
         with self._log_op(op, expected_exceptions, file=file):
-            async for attempt in _retry():
-                with attempt:
-                    # Kubernetes may show a restart only after the failure.
-                    await self._check_before_attempt(
-                        attempt.retry_state.attempt_number > 1
-                    )
-                    await self._pod.write_file(data, Path(file), user)
-            await self._check_after_resend(op, attempt.retry_state.attempt_number)
+            await self._send(op, write)
 
     @overload
     async def read_file(
@@ -371,18 +381,16 @@ class K8sSandboxEnvironment(SandboxEnvironment):
                 OutputLimitExceededError,
                 SandboxUserUnsupportedError,
             )
+
+            async def read(resend: bool) -> None:
+                await self._check_before_file_operation(resend)
+                temp_file.seek(0)
+                temp_file.truncate()
+                await self._pod.read_file(Path(file), temp_file, user)
+
             op = "K8s read file from Pod"
             with self._log_op(op, expected_exceptions, file=file):
-                async for attempt in _retry():
-                    with attempt:
-                        # Kubernetes may show a restart only after the failure.
-                        await self._check_before_attempt(
-                            attempt.retry_state.attempt_number > 1
-                        )
-                        temp_file.seek(0)
-                        temp_file.truncate()
-                        await self._pod.read_file(Path(file), temp_file, user)
-                await self._check_after_resend(op, attempt.retry_state.attempt_number)
+                await self._send(op, read)
                 temp_file.seek(0)
                 return (
                     temp_file.read() if not text else temp_file.read().decode("utf-8")
@@ -398,19 +406,45 @@ class K8sSandboxEnvironment(SandboxEnvironment):
             container=self._pod.info.default_container_name,
         )
 
-    async def _check_before_attempt(self, resend: bool) -> None:
-        """Check for a restart before a file operation's resend, or when one is owed."""
-        if resend or self._restart_check_owed:
-            await self._pod.check_for_pod_restart()
-            self._restart_check_owed = False
+    async def _send(self, op: str, send: Callable[[bool], Awaitable[T]]) -> T:
+        """Send an operation, and again after a transient failure.
 
-    async def _check_after_resend(self, op: str, sent: int) -> None:
-        """In "raise" mode, check for a restart after a resent operation succeeds."""
-        if sent == 1 or self._pod.info.restarted_container_behavior != "raise":
+        ``send`` is told whether it is a resend.
+        """
+        # A resend's answer, be it a result or an error that is not retried, may come
+        # from a new container, which has lost what the sample left in the old one.
+        resent = False
+        try:
+            async for attempt in _retry():
+                with attempt:
+                    resent = attempt.retry_state.attempt_number > 1
+                    result = await send(resent)
+        except (PodReplacedError, ContainerRestartedError):
+            raise
+        except Exception as e:
+            if resent and not _is_transient(e):
+                await self._check_after_resend(op)
+            raise
+        if resent:
+            await self._check_after_resend(op)
+        return result
+
+    async def _check_before_file_operation(self, resend: bool) -> None:
+        """Check for a restart before a resend, or when an earlier check is owed."""
+        # Kubernetes may show a restart only after the failure.
+        owed = self._restart_check_owed
+        if resend or owed:
+            await self._pod.check_for_pod_restart()
+            # Not one that came to be owed while this read the pod.
+            if self._restart_check_owed is owed:
+                self._restart_check_owed = None
+
+    async def _check_after_resend(self, op: str) -> None:
+        """In "raise" mode, check for a restart after a resent operation is answered."""
+        if self._pod.info.restarted_container_behavior != "raise":
             return
-        # It may have run in a container that replaced the one the sample had, which
-        # Kubernetes can show only now. Retried by itself: a failed read of the pod
-        # must not send the operation a third time.
+        # Kubernetes can show the restart only now. Retried by itself: a failed read
+        # of the pod must not send the operation a third time.
         try:
             async for check in _retry():
                 with check:
@@ -418,12 +452,12 @@ class K8sSandboxEnvironment(SandboxEnvironment):
         except (PodReplacedError, ContainerRestartedError):
             raise
         except Exception as e:
-            # The operation succeeded, and a pod that cannot be read does not undo it.
+            # A pod that cannot be read does not undo the operation's outcome.
             # The check is owed instead: a file operation sent once makes none of its
             # own where INSPECT_POD_RESTART_CHECK is off.
-            self._restart_check_owed = True
+            self._restart_check_owed = object()
             log_warn(
-                "restart check after a resend gave up: keeping the operation's result",
+                "restart check after a resend gave up: keeping the operation's outcome",
                 op=op,
                 pod=self._pod.info.name,
                 error=f"{type(e).__name__}: {e}",
